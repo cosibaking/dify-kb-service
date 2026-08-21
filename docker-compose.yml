@@ -1,0 +1,18 @@
+version: "3.8"
+
+services:
+  dify-kb-gateway:
+    build: .
+    container_name: dify-kb-gateway
+    ports:
+      - "8000:8000"
+    environment:
+      - DIFY_BASE_URL=${DIFY_BASE_URL:-http://host.docker.internal:5001/v1}
+      - DIFY_DATASET_API_KEY=${DIFY_DATASET_API_KEY}
+      - DIFY_APP_API_KEY=${DIFY_APP_API_KEY}
+      - DEFAULT_DATASET_ID=${DEFAULT_DATASET_ID}
+      - DEFAULT_WORKFLOW_APP_ID=${DEFAULT_WORKFLOW_APP_ID}
+      - LOG_LEVEL=${LOG_LEVEL:-info}
+    restart: unless-stopped
+    extra_hosts:
+      - "host.docker.internal:host-gateway"

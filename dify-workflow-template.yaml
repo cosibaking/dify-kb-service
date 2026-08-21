@@ -1,0 +1,125 @@
+app:
+  description: 知识库检索流水线 - 可在此工作流中自由编排检索、Rerank、LLM后处理等节点
+  icon: "\U0001F4DA"
+  icon_background: "#E6F7FF"
+  mode: workflow
+  name: KB-Retrieval-Pipeline
+kind: app
+version: 0.1.1
+workflow:
+  conversation_variables: []
+  environment_variables: []
+  features:
+    file_upload:
+      enabled: false
+    opening_statement: ""
+    retriever_resource:
+      enabled: false
+    sensitive_word_avoidance:
+      enabled: false
+    speech_to_text:
+      enabled: false
+    suggested_questions: []
+    suggested_questions_after_answer:
+      enabled: false
+    text_to_speech:
+      enabled: false
+  graph:
+    edges:
+      - data:
+          isInIteration: false
+          sourceType: start
+          targetType: knowledge-retrieval
+        id: edge-start-to-retrieval
+        source: start
+        sourceHandle: source
+        target: knowledge-retrieval
+        targetHandle: target
+        type: custom
+      - data:
+          isInIteration: false
+          sourceType: knowledge-retrieval
+          targetType: end
+        id: edge-retrieval-to-end
+        source: knowledge-retrieval
+        sourceHandle: source
+        target: end
+        targetHandle: target
+        type: custom
+    nodes:
+      - data:
+          desc: ""
+          selected: false
+          title: 开始
+          type: start
+          variables:
+            - label: query
+              max_length: 2000
+              options: []
+              required: true
+              type: text-input
+              variable: query
+        id: start
+        position:
+          x: 80
+          y: 280
+        type: custom
+      - data:
+          desc: 从知识库中召回相关文档片段
+          query_variable_selector:
+            - start
+            - query
+          retrieval_config:
+            datasets:
+              dataset_ids: []
+              single_pass: false
+            multiple_retrieval_config:
+              integration: ""
+              top_k: 5
+              score_threshold: 0.0
+              reranking_enable: true
+              reranking_mode: reranking_model
+              reranking_model:
+                provider: ""
+                model: ""
+              weights: null
+              ranking_expression: ""
+            retrieval_mode: multiple
+          selected: false
+          title: 知识检索
+          type: knowledge-retrieval
+        id: knowledge-retrieval
+        position:
+          x: 360
+          y: 280
+        type: custom
+      - data:
+          desc: 输出检索结果
+          outputs:
+            - label: records
+              value_type: array[object]
+              variable: records
+            - label: result
+              value_type: string
+              variable: result
+          selected: false
+          title: 结束
+          type: end
+          variables:
+            - value_selector:
+                - knowledge-retrieval
+                - result
+              variable: result
+            - value_selector:
+                - knowledge-retrieval
+                - records
+              variable: records
+        id: end
+        position:
+          x: 680
+          y: 280
+        type: custom
+  viewport:
+    x: 0
+    "y": 0
+    zoom: 1

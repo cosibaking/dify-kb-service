@@ -1,0 +1,482 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Dify 知识库管理控制台</title>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif; background: #f5f7fa; color: #1f2937; font-size: 14px; }
+  .app { display: flex; min-height: 100vh; }
+  .sidebar { width: 220px; background: #1e293b; color: #cbd5e1; flex-shrink: 0; display: flex; flex-direction: column; }
+  .sidebar-header { padding: 20px 16px; border-bottom: 1px solid #334155; }
+  .sidebar-header h1 { font-size: 16px; color: #f1f5f9; font-weight: 600; }
+  .sidebar-header p { font-size: 12px; color: #64748b; margin-top: 4px; }
+  .nav { flex: 1; padding: 12px 0; }
+  .nav-item { display: flex; align-items: center; gap: 10px; padding: 10px 20px; cursor: pointer; transition: all 0.15s; border-left: 3px solid transparent; font-size: 14px; }
+  .nav-item:hover { background: #334155; color: #f1f5f9; }
+  .nav-item.active { background: #0f766e; color: #fff; border-left-color: #2dd4bf; }
+  .nav-item .icon { width: 18px; text-align: center; font-size: 16px; }
+  .sidebar-footer { padding: 16px; border-top: 1px solid #334155; font-size: 12px; color: #64748b; }
+  .main { flex: 1; display: flex; flex-direction: column; overflow: hidden; }
+  .topbar { height: 56px; background: #fff; border-bottom: 1px solid #e2e8f0; display: flex; align-items: center; justify-content: space-between; padding: 0 24px; }
+  .topbar h2 { font-size: 18px; font-weight: 600; }
+  .status-badge { display: inline-flex; align-items: center; gap: 6px; padding: 4px 12px; border-radius: 20px; font-size: 12px; font-weight: 500; }
+  .status-badge.ok { background: #dcfce7; color: #166534; }
+  .status-badge.err { background: #fee2e2; color: #991b1b; }
+  .status-dot { width: 8px; height: 8px; border-radius: 50%; }
+  .status-badge.ok .status-dot { background: #22c55e; }
+  .status-badge.err .status-dot { background: #ef4444; }
+  .content { flex: 1; overflow-y: auto; padding: 24px; }
+  .page { display: none; }
+  .page.active { display: block; }
+  .card { background: #fff; border-radius: 8px; border: 1px solid #e2e8f0; padding: 20px; margin-bottom: 16px; }
+  .card-title { font-size: 15px; font-weight: 600; margin-bottom: 16px; display: flex; align-items: center; justify-content: space-between; }
+  .stats-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 16px; margin-bottom: 20px; }
+  .stat-card { background: #fff; border-radius: 8px; border: 1px solid #e2e8f0; padding: 20px; }
+  .stat-label { font-size: 12px; color: #64748b; margin-bottom: 8px; }
+  .stat-value { font-size: 28px; font-weight: 700; color: #0f766e; }
+  .form-group { margin-bottom: 16px; }
+  .form-group label { display: block; font-size: 13px; font-weight: 500; color: #374151; margin-bottom: 6px; }
+  .form-group input, .form-group select, .form-group textarea { width: 100%; padding: 8px 12px; border: 1px solid #d1d5db; border-radius: 6px; font-size: 14px; outline: none; transition: border-color 0.15s; }
+  .form-group input:focus, .form-group select:focus, .form-group textarea:focus { border-color: #0f766e; box-shadow: 0 0 0 3px rgba(15,118,110,0.1); }
+  .form-row { display: flex; gap: 12px; }
+  .form-row .form-group { flex: 1; }
+  .btn { display: inline-flex; align-items: center; gap: 6px; padding: 8px 16px; border: none; border-radius: 6px; font-size: 14px; font-weight: 500; cursor: pointer; transition: all 0.15s; }
+  .btn-primary { background: #0f766e; color: #fff; }
+  .btn-primary:hover { background: #0d5d56; }
+  .btn-primary:disabled { background: #94a3b8; cursor: not-allowed; }
+  .btn-secondary { background: #f1f5f9; color: #334155; border: 1px solid #cbd5e1; }
+  .btn-secondary:hover { background: #e2e8f0; }
+  .btn-danger { background: #fee2e2; color: #991b1b; }
+  .btn-danger:hover { background: #fecaca; }
+  .btn-sm { padding: 4px 10px; font-size: 12px; }
+  table { width: 100%; border-collapse: collapse; }
+  th, td { text-align: left; padding: 10px 12px; border-bottom: 1px solid #f1f5f9; font-size: 13px; }
+  th { background: #f8fafc; font-weight: 600; color: #475569; font-size: 12px; text-transform: uppercase; letter-spacing: 0.5px; }
+  tr:hover { background: #f8fafc; }
+  .tag { display: inline-block; padding: 2px 8px; border-radius: 4px; font-size: 11px; font-weight: 500; }
+  .tag-green { background: #dcfce7; color: #166534; }
+  .tag-yellow { background: #fef9c3; color: #854d0e; }
+  .tag-red { background: #fee2e2; color: #991b1b; }
+  .tag-blue { background: #dbeafe; color: #1e40af; }
+  .tag-gray { background: #f1f5f9; color: #475569; }
+  .upload-zone { border: 2px dashed #cbd5e1; border-radius: 8px; padding: 40px; text-align: center; cursor: pointer; transition: all 0.15s; }
+  .upload-zone:hover, .upload-zone.dragover { border-color: #0f766e; background: #f0fdfa; }
+  .upload-zone .icon { font-size: 40px; margin-bottom: 12px; }
+  .upload-zone p { color: #64748b; font-size: 14px; }
+  .upload-zone .hint { font-size: 12px; color: #94a3b8; margin-top: 6px; }
+  .result-item { background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 6px; padding: 14px; margin-bottom: 10px; }
+  .result-item .score { float: right; font-size: 12px; font-weight: 600; color: #0f766e; background: #ccfbf1; padding: 2px 8px; border-radius: 4px; }
+  .result-item .title { font-weight: 600; font-size: 14px; margin-bottom: 6px; color: #1e293b; }
+  .result-item .content { font-size: 13px; color: #475569; line-height: 1.6; }
+  .result-item .meta { font-size: 11px; color: #94a3b8; margin-top: 8px; }
+  .toast { position: fixed; top: 20px; right: 20px; padding: 12px 20px; border-radius: 6px; font-size: 14px; z-index: 9999; animation: slideIn 0.3s; }
+  .toast.success { background: #16a34a; color: #fff; }
+  .toast.error { background: #dc2626; color: #fff; }
+  .toast.info { background: #2563eb; color: #fff; }
+  @keyframes slideIn { from { transform: translateX(100%); opacity: 0; } to { transform: translateX(0); opacity: 1; } }
+  .loading { display: inline-block; width: 16px; height: 16px; border: 2px solid #cbd5e1; border-top-color: #0f766e; border-radius: 50%; animation: spin 0.8s linear infinite; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  .empty { text-align: center; padding: 40px; color: #94a3b8; }
+  .empty .icon { font-size: 48px; margin-bottom: 12px; }
+  .code-block { background: #1e293b; color: #e2e8f0; padding: 12px; border-radius: 6px; font-family: monospace; font-size: 12px; overflow-x: auto; margin-top: 8px; }
+  .config-row { display: flex; justify-content: space-between; padding: 8px 0; border-bottom: 1px solid #f1f5f9; }
+  .config-row .key { color: #64748b; font-size: 13px; }
+  .config-row .val { font-weight: 500; font-size: 13px; word-break: break-all; max-width: 60%; text-align: right; }
+</style>
+</head>
+<body>
+<div class="app">
+  <aside class="sidebar">
+    <div class="sidebar-header">
+      <h1>知识库控制台</h1>
+      <p>Dify KB Gateway</p>
+    </div>
+    <nav class="nav">
+      <div class="nav-item active" data-page="overview"><span class="icon">📊</span>概览</div>
+      <div class="nav-item" data-page="datasets"><span class="icon">📚</span>知识库</div>
+      <div class="nav-item" data-page="documents"><span class="icon">📄</span>文档管理</div>
+      <div class="nav-item" data-page="query"><span class="icon">🔍</span>查询测试</div>
+      <div class="nav-item" data-page="settings"><span class="icon">⚙️</span>设置</div>
+    </nav>
+    <div class="sidebar-footer">
+      <div id="apiUrlDisplay">API: --</div>
+    </div>
+  </aside>
+  <div class="main">
+    <div class="topbar">
+      <h2 id="pageTitle">概览</h2>
+      <div id="statusBadge" class="status-badge err"><span class="status-dot"></span><span id="statusText">未连接</span></div>
+    </div>
+    <div class="content">
+      <div class="page active" id="page-overview">
+        <div class="stats-grid">
+          <div class="stat-card"><div class="stat-label">Dify 连接</div><div class="stat-value" id="statConn">--</div></div>
+          <div class="stat-card"><div class="stat-label">知识库数量</div><div class="stat-value" id="statDatasets">--</div></div>
+          <div class="stat-card"><div class="stat-label">文档总数</div><div class="stat-value" id="statDocs">--</div></div>
+          <div class="stat-card"><div class="stat-label">API 地址</div><div class="stat-value" style="font-size:14px;" id="statApi">--</div></div>
+        </div>
+        <div class="card">
+          <div class="card-title">服务信息</div>
+          <div id="overviewConfig"></div>
+        </div>
+        <div class="card">
+          <div class="card-title">快速开始</div>
+          <ol style="padding-left:20px;line-height:2;color:#475569;">
+            <li>在「知识库」页面创建或选择一个知识库</li>
+            <li>在「文档管理」页面上传文件，等待索引完成</li>
+            <li>在「查询测试」页面输入问题，验证召回效果</li>
+            <li>如需复杂流水线，在 Dify 中导入工作流模板并配置</li>
+          </ol>
+        </div>
+      </div>
+      <div class="page" id="page-datasets">
+        <div class="card">
+          <div class="card-title">
+            创建知识库
+            <button class="btn btn-secondary btn-sm" onclick="loadDatasets()">刷新</button>
+          </div>
+          <div class="form-row">
+            <div class="form-group"><label>名称</label><input type="text" id="newDatasetName" placeholder="例如：产品手册知识库"></div>
+            <div class="form-group"><label>描述</label><input type="text" id="newDatasetDesc" placeholder="可选"></div>
+            <div class="form-group" style="flex:0 0 auto;display:flex;align-items:flex-end;"><button class="btn btn-primary" onclick="createDataset()">创建</button></div>
+          </div>
+        </div>
+        <div class="card">
+          <div class="card-title">知识库列表</div>
+          <div id="datasetsList"><div class="empty">加载中...</div></div>
+        </div>
+      </div>
+      <div class="page" id="page-documents">
+        <div class="card">
+          <div class="card-title">
+            上传文件
+            <select id="docDatasetSelect" style="padding:4px 8px;border-radius:4px;border:1px solid #cbd5e1;font-size:13px;" onchange="saveCurrentDataset()"></select>
+          </div>
+          <div class="form-row" style="margin-bottom:16px;">
+            <div class="form-group"><label>索引方式</label><select id="indexingTechnique"><option value="high_quality">高质量（Embedding 向量化）</option><option value="economy">经济（关键词索引）</option></select></div>
+            <div class="form-group"><label>分段最大 Token</label><input type="number" id="maxTokens" value="500" min="100" max="2000"></div>
+            <div class="form-group"><label>分段分隔符</label><input type="text" id="separator" value="\n"></div>
+          </div>
+          <div class="upload-zone" id="uploadZone" onclick="document.getElementById('fileInput').click()">
+            <div class="icon">📁</div>
+            <p>点击或拖拽文件到此处上传</p>
+            <p class="hint">支持 PDF / Word / Excel / PPT / TXT / Markdown / HTML</p>
+            <input type="file" id="fileInput" style="display:none" multiple onchange="handleFiles(this.files)">
+          </div>
+          <div id="uploadProgress" style="margin-top:16px;"></div>
+        </div>
+        <div class="card">
+          <div class="card-title">文档列表 <button class="btn btn-secondary btn-sm" onclick="loadDocuments()">刷新</button></div>
+          <div id="documentsList"><div class="empty">请先选择知识库</div></div>
+        </div>
+      </div>
+      <div class="page" id="page-query">
+        <div class="card">
+          <div class="card-title">查询参数</div>
+          <div class="form-group"><label>查询内容</label><textarea id="queryText" rows="3" placeholder="输入你要查询的问题..."></textarea></div>
+          <div class="form-row">
+            <div class="form-group"><label>检索模式</label><select id="queryMode" onchange="toggleWorkflowMode()"><option value="direct">直接检索</option><option value="workflow">工作流检索</option></select></div>
+            <div class="form-group" id="datasetField"><label>知识库</label><select id="queryDatasetSelect"></select></div>
+            <div class="form-group" id="workflowField" style="display:none;"><label>工作流 App ID</label><input type="text" id="workflowAppId" placeholder="app-xxx"></div>
+          </div>
+          <div class="form-row">
+            <div class="form-group"><label>Top K</label><input type="number" id="queryTopK" value="5" min="1" max="100"></div>
+            <div class="form-group"><label>相似度阈值</label><input type="number" id="queryThreshold" value="0.0" min="0" max="1" step="0.05"></div>
+            <div class="form-group"><label>检索方式</label><select id="querySearchMethod"><option value="hybrid_search">混合检索</option><option value="semantic_search">向量检索</option><option value="keyword_search">关键词检索</option></select></div>
+            <div class="form-group"><label>Rerank</label><select id="queryRerank"><option value="true">启用</option><option value="false">禁用</option></select></div>
+          </div>
+          <button class="btn btn-primary" onclick="runQuery()" id="queryBtn">执行查询</button>
+        </div>
+        <div class="card">
+          <div class="card-title">查询结果 <span id="queryCount" style="font-size:12px;color:#64748b;font-weight:normal;"></span></div>
+          <div id="queryResults"><div class="empty">输入查询内容后点击「执行查询」</div></div>
+        </div>
+      </div>
+      <div class="page" id="page-settings">
+        <div class="card">
+          <div class="card-title">API 连接设置</div>
+          <div class="form-group"><label>API 基础地址</label><input type="text" id="settingApiUrl" placeholder="http://localhost:8000"><p style="font-size:12px;color:#64748b;margin-top:4px;">管理界面调用的后端 API 地址，默认当前域名</p></div>
+          <button class="btn btn-primary" onclick="saveSettings()">保存设置</button>
+        </div>
+        <div class="card">
+          <div class="card-title">当前服务配置</div>
+          <div id="serverConfig"><div class="empty">加载中...</div></div>
+        </div>
+        <div class="card">
+          <div class="card-title">接口文档</div>
+          <p style="color:#475569;margin-bottom:8px;">完整的 Swagger API 文档可访问：</p>
+          <a href="/docs" target="_blank" class="btn btn-secondary">打开 Swagger 文档 →</a>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+<script>
+const state = {
+  apiBase: localStorage.getItem('kb_api_base') || window.location.origin,
+  datasets: [],
+  currentDataset: localStorage.getItem('kb_current_dataset') || '',
+  health: null,
+};
+function api(path, options = {}) {
+  return fetch(state.apiBase + path, { headers: { 'Content-Type': 'application/json', ...(options.headers || {}) }, ...options }).then(async r => {
+    const data = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(data.detail || data.message || `HTTP ${r.status}`);
+    return data;
+  });
+}
+function toast(msg, type = 'info') {
+  const t = document.createElement('div');
+  t.className = `toast ${type}`;
+  t.textContent = msg;
+  document.body.appendChild(t);
+  setTimeout(() => t.remove(), 3000);
+}
+function fmtDate(s) { if (!s) return '-'; return new Date(s).toLocaleString('zh-CN'); }
+function statusTag(status) {
+  const map = { completed: ['tag-green', '已完成'], waiting: ['tag-yellow', '等待中'], parsing: ['tag-blue', '解析中'], splitting: ['tag-blue', '分段中'], indexing: ['tag-blue', '向量化中'], error: ['tag-red', '失败'] };
+  const [cls, text] = map[status] || ['tag-gray', status || '-'];
+  return `<span class="tag ${cls}">${text}</span>`;
+}
+document.querySelectorAll('.nav-item').forEach(item => {
+  item.addEventListener('click', () => {
+    document.querySelectorAll('.nav-item').forEach(i => i.classList.remove('active'));
+    document.querySelectorAll('.page').forEach(p => p.classList.remove('active'));
+    item.classList.add('active');
+    const page = item.dataset.page;
+    document.getElementById('page-' + page).classList.add('active');
+    document.getElementById('pageTitle').textContent = item.textContent.trim();
+    if (page === 'datasets') loadDatasets();
+    if (page === 'documents') { loadDatasetsForSelect(); if (state.currentDataset) loadDocuments(); }
+    if (page === 'query') loadDatasetsForQuery();
+    if (page === 'settings') loadServerConfig();
+  });
+});
+async function checkHealth() {
+  try {
+    const h = await api('/health');
+    state.health = h;
+    const badge = document.getElementById('statusBadge');
+    const text = document.getElementById('statusText');
+    if (h.dify_connected) { badge.className = 'status-badge ok'; text.textContent = 'Dify 已连接'; }
+    else { badge.className = 'status-badge err'; text.textContent = 'Dify 未连接'; }
+    document.getElementById('statConn').textContent = h.dify_connected ? '正常' : '异常';
+    document.getElementById('statApi').textContent = h.dify_base_url;
+    document.getElementById('apiUrlDisplay').textContent = 'API: ' + state.apiBase;
+    return h;
+  } catch (e) {
+    document.getElementById('statusBadge').className = 'status-badge err';
+    document.getElementById('statusText').textContent = '服务不可达';
+    document.getElementById('statConn').textContent = '离线';
+    return null;
+  }
+}
+async function loadOverview() {
+  const h = await checkHealth();
+  if (h && h.dify_connected) {
+    try {
+      const ds = await api('/api/v1/datasets?page=1&limit=100');
+      const total = ds.total || (ds.data || []).length || 0;
+      document.getElementById('statDatasets').textContent = total;
+    } catch (e) { document.getElementById('statDatasets').textContent = '--'; }
+  }
+  const configHtml = `
+    <div class="config-row"><span class="key">服务状态</span><span class="val">${h ? (h.dify_connected ? '<span style="color:#16a34a">已连接</span>' : '<span style="color:#dc2626">未连接</span>') : '离线'}</span></div>
+    <div class="config-row"><span class="key">Dify API 地址</span><span class="val">${h ? h.dify_base_url : '--'}</span></div>
+    <div class="config-row"><span class="key">网关 API 地址</span><span class="val">${state.apiBase}</span></div>
+    <div class="config-row"><span class="key">当前知识库</span><span class="val">${state.currentDataset || '未选择'}</span></div>`;
+  document.getElementById('overviewConfig').innerHTML = configHtml;
+}
+async function loadDatasets() {
+  try {
+    const ds = await api('/api/v1/datasets?page=1&limit=100');
+    const list = ds.data || ds.items || [];
+    state.datasets = list;
+    if (list.length === 0) { document.getElementById('datasetsList').innerHTML = '<div class="empty"><div class="icon">📚</div>暂无知识库，请先创建</div>'; return; }
+    let html = '<table><thead><tr><th>名称</th><th>描述</th><th>文档数</th><th>字数</th><th>创建时间</th><th>操作</th></tr></thead><tbody>';
+    for (const d of list) {
+      html += `<tr><td><strong>${d.name}</strong><br><span style="font-size:11px;color:#94a3b8;">${d.id}</span></td><td>${d.description || '-'}</td><td>${d.document_count ?? '-'}</td><td>${d.word_count ?? '-'}</td><td>${fmtDate(d.created_at)}</td><td><button class="btn btn-secondary btn-sm" onclick="selectDataset('${d.id}','${d.name.replace(/'/g,"\\'")}')">选择</button></td></tr>`;
+    }
+    html += '</tbody></table>';
+    document.getElementById('datasetsList').innerHTML = html;
+  } catch (e) { document.getElementById('datasetsList').innerHTML = `<div class="empty">加载失败: ${e.message}</div>`; }
+}
+async function createDataset() {
+  const name = document.getElementById('newDatasetName').value.trim();
+  const desc = document.getElementById('newDatasetDesc').value.trim();
+  if (!name) { toast('请输入知识库名称', 'error'); return; }
+  try {
+    await api('/api/v1/datasets', { method: 'POST', body: JSON.stringify({ name, description: desc }) });
+    toast('知识库创建成功', 'success');
+    document.getElementById('newDatasetName').value = '';
+    document.getElementById('newDatasetDesc').value = '';
+    loadDatasets();
+  } catch (e) { toast('创建失败: ' + e.message, 'error'); }
+}
+function selectDataset(id, name) {
+  state.currentDataset = id;
+  localStorage.setItem('kb_current_dataset', id);
+  toast(`已选择知识库: ${name}`, 'success');
+  document.querySelector('.nav-item[data-page="documents"]').click();
+}
+async function loadDatasetsForSelect() {
+  try {
+    const ds = await api('/api/v1/datasets?page=1&limit=100');
+    const list = ds.data || ds.items || [];
+    const sel = document.getElementById('docDatasetSelect');
+    sel.innerHTML = list.map(d => `<option value="${d.id}" ${d.id === state.currentDataset ? 'selected' : ''}>${d.name}</option>`).join('');
+    if (!state.currentDataset && list[0]) { state.currentDataset = list[0].id; localStorage.setItem('kb_current_dataset', list[0].id); }
+  } catch (e) {}
+}
+function saveCurrentDataset() {
+  state.currentDataset = document.getElementById('docDatasetSelect').value;
+  localStorage.setItem('kb_current_dataset', state.currentDataset);
+  loadDocuments();
+}
+const uploadZone = document.getElementById('uploadZone');
+['dragenter', 'dragover'].forEach(e => uploadZone.addEventListener(e, ev => { ev.preventDefault(); uploadZone.classList.add('dragover'); }));
+['dragleave', 'drop'].forEach(e => uploadZone.addEventListener(e, ev => { ev.preventDefault(); uploadZone.classList.remove('dragover'); }));
+uploadZone.addEventListener('drop', ev => handleFiles(ev.dataTransfer.files));
+async function handleFiles(files) {
+  if (!files || files.length === 0) return;
+  if (!state.currentDataset) { toast('请先选择知识库', 'error'); return; }
+  const progress = document.getElementById('uploadProgress');
+  progress.innerHTML = '';
+  for (const file of files) {
+    const itemId = 'up-' + Date.now() + '-' + Math.random().toString(36).slice(2, 6);
+    progress.innerHTML += `<div id="${itemId}" style="padding:8px 12px;background:#f8fafc;border-radius:6px;margin-bottom:8px;display:flex;justify-content:space-between;align-items:center;"><span>${file.name} (${(file.size/1024).toFixed(1)} KB)</span><span class="tag tag-blue">上传中...</span></div>`;
+    try {
+      const formData = new FormData();
+      formData.append('file', file);
+      formData.append('dataset_id', state.currentDataset);
+      formData.append('indexing_technique', document.getElementById('indexingTechnique').value);
+      formData.append('max_tokens', document.getElementById('maxTokens').value);
+      formData.append('separator', document.getElementById('separator').value);
+      const res = await fetch(state.apiBase + '/api/v1/documents/upload', { method: 'POST', body: formData });
+      const data = await res.json();
+      const item = document.getElementById(itemId);
+      if (data.success) {
+        item.querySelector('.tag').outerHTML = `<span class="tag tag-green">已提交，索引中</span> <button class="btn btn-secondary btn-sm" onclick="checkIndexStatus('${data.document_id}',this)">查进度</button>`;
+      } else {
+        item.querySelector('.tag').outerHTML = `<span class="tag tag-red">失败: ${data.error || '未知错误'}</span>`;
+      }
+    } catch (e) {
+      document.getElementById(itemId).querySelector('.tag').outerHTML = `<span class="tag tag-red">错误: ${e.message}</span>`;
+    }
+  }
+  toast('文件上传处理完成', 'success');
+  loadDocuments();
+}
+async function checkIndexStatus(docId, btn) {
+  try {
+    const res = await api(`/api/v1/documents/${docId}/status?dataset_id=${state.currentDataset}`);
+    const docs = res.data || res.documents || [];
+    const doc = docs[0] || res;
+    const status = doc.indexing_status || res.indexing_status || 'unknown';
+    btn.outerHTML = statusTag(status);
+  } catch (e) { toast('查询失败: ' + e.message, 'error'); }
+}
+async function loadDocuments() {
+  if (!state.currentDataset) { document.getElementById('documentsList').innerHTML = '<div class="empty">请先选择知识库</div>'; return; }
+  try {
+    const res = await api(`/api/v1/documents?dataset_id=${state.currentDataset}&page=1&limit=100`);
+    const list = res.data || res.items || [];
+    if (list.length === 0) { document.getElementById('documentsList').innerHTML = '<div class="empty"><div class="icon">📄</div>暂无文档</div>'; return; }
+    let html = '<table><thead><tr><th>文件名</th><th>状态</th><th>字数</th><th>分段数</th><th>上传时间</th><th>操作</th></tr></thead><tbody>';
+    for (const d of list) {
+      html += `<tr><td><strong>${d.name}</strong><br><span style="font-size:11px;color:#94a3b8;">${d.id}</span></td><td>${statusTag(d.indexing_status)}</td><td>${d.word_count ?? '-'}</td><td>${d.chunk_count ?? '-'}</td><td>${fmtDate(d.created_at)}</td><td><button class="btn btn-secondary btn-sm" onclick="checkDocStatus('${d.id}')">进度</button> <button class="btn btn-danger btn-sm" onclick="deleteDocument('${d.id}','${d.name.replace(/'/g,"\\'")}')">删除</button></td></tr>`;
+    }
+    html += '</tbody></table>';
+    document.getElementById('documentsList').innerHTML = html;
+  } catch (e) { document.getElementById('documentsList').innerHTML = `<div class="empty">加载失败: ${e.message}</div>`; }
+}
+async function checkDocStatus(docId) {
+  try {
+    const res = await api(`/api/v1/documents/${docId}/status?dataset_id=${state.currentDataset}`);
+    const docs = res.data || res.documents || [];
+    const doc = docs[0] || res;
+    toast(`索引状态: ${doc.indexing_status || '未知'}`, 'info');
+  } catch (e) { toast('查询失败: ' + e.message, 'error'); }
+}
+async function deleteDocument(docId, name) {
+  if (!confirm(`确定删除文档「${name}」？此操作不可恢复。`)) return;
+  try {
+    await api(`/api/v1/documents/${docId}?dataset_id=${state.currentDataset}`, { method: 'DELETE' });
+    toast('文档已删除', 'success');
+    loadDocuments();
+  } catch (e) { toast('删除失败: ' + e.message, 'error'); }
+}
+async function loadDatasetsForQuery() {
+  try {
+    const ds = await api('/api/v1/datasets?page=1&limit=100');
+    const list = ds.data || ds.items || [];
+    const sel = document.getElementById('queryDatasetSelect');
+    sel.innerHTML = list.map(d => `<option value="${d.id}" ${d.id === state.currentDataset ? 'selected' : ''}>${d.name}</option>`).join('');
+  } catch (e) {}
+}
+function toggleWorkflowMode() {
+  const mode = document.getElementById('queryMode').value;
+  document.getElementById('datasetField').style.display = mode === 'direct' ? '' : 'none';
+  document.getElementById('workflowField').style.display = mode === 'workflow' ? '' : 'none';
+}
+async function runQuery() {
+  const query = document.getElementById('queryText').value.trim();
+  if (!query) { toast('请输入查询内容', 'error'); return; }
+  const btn = document.getElementById('queryBtn');
+  btn.disabled = true;
+  btn.innerHTML = '<span class="loading"></span> 查询中...';
+  document.getElementById('queryResults').innerHTML = '<div class="empty"><span class="loading"></span> 正在检索...</div>';
+  const mode = document.getElementById('queryMode').value;
+  let body;
+  if (mode === 'workflow') {
+    body = { query, use_workflow: true, workflow_app_id: document.getElementById('workflowAppId').value.trim(), workflow_inputs: { query } };
+  } else {
+    body = { query, use_workflow: false, dataset_id: document.getElementById('queryDatasetSelect').value, top_k: parseInt(document.getElementById('queryTopK').value), score_threshold: parseFloat(document.getElementById('queryThreshold').value), search_method: document.getElementById('querySearchMethod').value, reranking_enable: document.getElementById('queryRerank').value === 'true' };
+  }
+  try {
+    const res = await api('/api/v1/query', { method: 'POST', body: JSON.stringify(body) });
+    document.getElementById('queryCount').textContent = `共 ${res.total || res.records?.length || 0} 条结果`;
+    if (!res.success) { document.getElementById('queryResults').innerHTML = `<div class="empty" style="color:#dc2626;">查询失败: ${res.error || '未知错误'}</div>`; return; }
+    if (!res.records || res.records.length === 0) {
+      let extra = '';
+      if (res.workflow_output) extra = '<div class="card-title" style="margin-top:16px;">工作流输出</div><div class="code-block">' + JSON.stringify(res.workflow_output, null, 2) + '</div>';
+      document.getElementById('queryResults').innerHTML = '<div class="empty"><div class="icon">🔍</div>未找到相关结果' + extra + '</div>';
+      return;
+    }
+    let html = '';
+    for (const r of res.records) {
+      html += `<div class="result-item"><span class="score">${(r.score * 100).toFixed(1)}%</span><div class="title">${r.title || '无标题'}</div><div class="content">${r.content}</div><div class="meta">${r.segment_id ? 'ID: ' + r.segment_id : ''} ${r.metadata ? '· ' + JSON.stringify(r.metadata) : ''}</div></div>`;
+    }
+    if (res.workflow_output) html += '<div class="card-title" style="margin-top:16px;">工作流原始输出</div><div class="code-block">' + JSON.stringify(res.workflow_output, null, 2) + '</div>';
+    document.getElementById('queryResults').innerHTML = html;
+  } catch (e) {
+    document.getElementById('queryResults').innerHTML = `<div class="empty" style="color:#dc2626;">查询失败: ${e.message}</div>`;
+  } finally {
+    btn.disabled = false;
+    btn.textContent = '执行查询';
+  }
+}
+function loadSettings() { document.getElementById('settingApiUrl').value = state.apiBase; }
+function saveSettings() {
+  const url = document.getElementById('settingApiUrl').value.trim().replace(/\/$/, '');
+  state.apiBase = url;
+  localStorage.setItem('kb_api_base', url);
+  toast('设置已保存', 'success');
+  checkHealth();
+  loadOverview();
+}
+async function loadServerConfig() {
+  try {
+    const h = await api('/health');
+    const html = `<div class="config-row"><span class="key">Dify 连接状态</span><span class="val">${h.dify_connected ? '<span style="color:#16a34a">正常</span>' : '<span style="color:#dc2626">异常</span>'}</span></div><div class="config-row"><span class="key">Dify API 地址</span><span class="val">${h.dify_base_url}</span></div><div class="config-row"><span class="key">网关版本</span><span class="val">1.0.0</span></div>`;
+    document.getElementById('serverConfig').innerHTML = html;
+  } catch (e) { document.getElementById('serverConfig').innerHTML = `<div class="empty">无法获取服务配置: ${e.message}</div>`; }
+}
+loadSettings();
+loadOverview();
+setInterval(checkHealth, 30000);
+</script>
+</body>
+</html>

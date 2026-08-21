@@ -1,0 +1,129 @@
+app:
+  description: 知识库检索+LLM总结流水线 - 检索后经大模型整理输出
+  icon: "\U0001F9E0"
+  icon_background: "#FFF1E6"
+  mode: workflow
+  name: KB-Retrieval-with-LLM
+kind: app
+version: 0.1.1
+workflow:
+  conversation_variables: []
+  environment_variables: []
+  features:
+    file_upload: { enabled: false }
+    opening_statement: ""
+    retriever_resource: { enabled: false }
+    sensitive_word_avoidance: { enabled: false }
+    speech_to_text: { enabled: false }
+    suggested_questions: []
+    suggested_questions_after_answer: { enabled: false }
+    text_to_speech: { enabled: false }
+  graph:
+    edges:
+      - id: e1
+        source: start
+        sourceHandle: source
+        target: knowledge-retrieval
+        targetHandle: target
+        type: custom
+        data: { sourceType: start, targetType: knowledge-retrieval, isInIteration: false }
+      - id: e2
+        source: knowledge-retrieval
+        sourceHandle: source
+        target: llm
+        targetHandle: target
+        type: custom
+        data: { sourceType: knowledge-retrieval, targetType: llm, isInIteration: false }
+      - id: e3
+        source: llm
+        sourceHandle: source
+        target: end
+        targetHandle: target
+        type: custom
+        data: { sourceType: llm, targetType: end, isInIteration: false }
+    nodes:
+      - id: start
+        type: custom
+        position: { x: 60, y: 260 }
+        data:
+          title: 开始
+          type: start
+          desc: ""
+          variables:
+            - variable: query
+              label: query
+              type: text-input
+              required: true
+              max_length: 2000
+              options: []
+      - id: knowledge-retrieval
+        type: custom
+        position: { x: 320, y: 260 }
+        data:
+          title: 知识检索
+          type: knowledge-retrieval
+          desc: 召回相关文档片段
+          query_variable_selector: [start, query]
+          retrieval_config:
+            datasets:
+              dataset_ids: []
+              single_pass: false
+            multiple_retrieval_config:
+              top_k: 5
+              score_threshold: 0.0
+              reranking_enable: true
+              reranking_mode: reranking_model
+              reranking_model: { provider: "", model: "" }
+              weights: null
+              ranking_expression: ""
+              integration: ""
+            retrieval_mode: multiple
+      - id: llm
+        type: custom
+        position: { x: 600, y: 260 }
+        data:
+          title: LLM整理
+          type: llm
+          desc: 基于检索结果生成结构化回答
+          model:
+            provider: openai
+            name: gpt-4o-mini
+            mode: chat
+            completion_params: { temperature: 0.3 }
+          prompt_template:
+            - role: system
+              text: |
+                你是一个知识库问答助手。请根据以下检索到的文档片段回答用户问题。
+                要求：
+                1. 只基于提供的上下文回答，不要编造
+                2. 如果上下文中没有相关信息，回答"未找到相关信息"
+                3. 回答简洁明了，分点列出关键信息
+                4. 标注信息来源的文档标题
+            - role: user
+              text: |
+                用户问题：{{#start.query#}}
+
+                检索到的文档片段：
+                {{#knowledge-retrieval.result#}}
+          vision:
+            enabled: false
+      - id: end
+        type: custom
+        position: { x: 880, y: 260 }
+        data:
+          title: 结束
+          type: end
+          desc: ""
+          outputs:
+            - variable: answer
+              label: answer
+              value_type: string
+            - variable: records
+              label: records
+              value_type: array[object]
+          variables:
+            - variable: answer
+              value_selector: [llm, text]
+            - variable: records
+              value_selector: [knowledge-retrieval, records]
+  viewport: { x: 0, y: 0, zoom: 1 }
