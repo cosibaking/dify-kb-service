@@ -30,8 +30,8 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(
     title="Dify 知识库网关服务",
-    description="基于 Dify 的知识库 HTTP 服务，支持文件上传（自动 embedding+向量保存）和查询召回，可通过 Dify 工作流配置检索流水线。",
-    version="1.0.0",
+    description="基于 Dify 的知识库 HTTP 服务，支持文件上传（自动 embedding+向量保存）和查询召回，可通过 Dify 工作流配置检索流水线；支持文档级权限标签与按用户权限召回。",
+    version="1.1.0",
     lifespan=lifespan,
 )
 
@@ -69,7 +69,7 @@ async def health():
 async def root():
     return {
         "service": "Dify KB Gateway",
-        "version": "1.0.0",
+        "version": "1.1.0",
         "admin_ui": "/admin",
         "docs": "/docs",
         "endpoints": {
@@ -78,6 +78,8 @@ async def root():
             "query": "POST /api/v1/query",
             "datasets": "GET/POST /api/v1/datasets",
             "documents": "GET /api/v1/documents",
+            "permissions_init": "POST /api/v1/datasets/{dataset_id}/permissions/init",
+            "document_permissions": "GET/PUT /api/v1/documents/{document_id}/permissions",
             "health": "GET /health",
         },
     }

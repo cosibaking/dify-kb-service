@@ -21,13 +21,18 @@
 
 | 能力 | 接口 | 说明 |
 |------|------|------|
-| 文件上传 + Embedding | `POST /api/v1/documents/upload` | 上传 PDF/Word/Excel/TXT 等，Dify 自动完成解析、分段、向量化、入库 |
-| 文本上传 + Embedding | `POST /api/v1/documents/upload-text` | 直接推送文本内容 |
-| 查询召回 | `POST /api/v1/query` | 支持直接检索 和 工作流检索 两种模式 |
+| 文件上传 + Embedding | `POST /api/v1/documents/upload` | 上传 PDF/Word/Excel/TXT 等，Dify 自动完成解析、分段、向量化、入库；可携带权限信息 🔐 |
+| 文本上传 + Embedding | `POST /api/v1/documents/upload-text` | 直接推送文本内容；可携带权限信息 🔐 |
+| 查询召回 | `POST /api/v1/query` | 支持直接检索 和 工作流检索 两种模式；可传用户权限上下文，只在权限范围内排序召回 🔐 |
 | 知识库管理 | `GET/POST /api/v1/datasets` | 创建、列出知识库 |
 | 文档管理 | `GET/DELETE /api/v1/documents` | 列出、删除文档 |
+| 文档权限管理 🔐 | `POST /api/v1/datasets/{id}/permissions/init`、`GET/PUT /api/v1/documents/{id}/permissions` | 初始化权限字段、读取/修改文档权限标签，改权限无需重建索引 |
 | 索引进度 | `GET /api/v1/documents/{batch}/status` | 查询 embedding 进度 |
 | 健康检查 | `GET /health` | 检查服务与 Dify 连通性 |
+
+> 🔐 标注项为**文档权限功能**，网关侧代码已实现（配置项 `PERMISSION_*`，见 `.env.example`）；
+> 方案与实施状态见 [PERMISSION-DESIGN.md](PERMISSION-DESIGN.md)，接口契约见 [API.md](API.md) 第 6 章，
+> 工作流画布侧的权限过滤需按 [WORKFLOW-CONFIG.md](WORKFLOW-CONFIG.md) 手动配置。
 
 ## 快速开始
 
@@ -163,6 +168,29 @@ curl -X POST http://localhost:8000/api/v1/query \
 - 把 LLM 从 gpt-4o-mini 换成 deepseek → 保存发布 → 立即生效
 - 增加一个代码节点做结果去重 → 保存发布 → 立即生效
 
+## 文档权限（设计方案 📋 规划中）
+
+为知识库引入**文档级权限**：保存时携带权限信息，查询时接收用户权限上下文，只在权限范围内做预过滤、Rerank 排序与召回。完整设计与双轨执行方案（代码开发 A 线 / 工作流配置 B 线）见 [PERMISSION-DESIGN.md](PERMISSION-DESIGN.md)；带权限工作流的逐步配置手册见 [WORKFLOW-CONFIG.md](WORKFLOW-CONFIG.md)。
+
+### 权限模型
+
+| 维度 | 存储（Dify 文档元数据） | 类型 | 示例 |
+|------|------------------------|------|------|
+| 密级 | `perm_level` | number 1-5 | `3` |
+| 归属部门/组 | `perm_scope` | string | `dept:rd` |
+| 用户白名单 | `perm_users` | string（包裹式 token） | `,u:alice,u:bob,` |
+
+可见性 = 满足任一：`perm_level ≤ 用户level`、`perm_scope ∈ 用户scopes`、白名单命中。未打标签文档默认不可见（fail-closed）。
+
+### 执行链路（双层）
+
+1. **预过滤（权限范围内排序召回）**：
+   - 直接检索模式：网关将用户权限编译为 Dify `retrieval_model.metadata_filtering_conditions` 下发（仅 `PERMISSION_UNTAGGED_POLICY=deny` 时；Dify 无法表达 NULL→默认值语义）【代码开发】
+   - 工作流模式：网关注入 `user_level`/`user_token` 输入变量，知识检索节点用**变量引用**做元数据过滤【Dify 工作流配置 + 代码开发】
+2. **兜底过滤**：网关依据召回结果自带的 `doc_metadata` 逐条复验后截断 top_k（唯一权威层）【代码开发】
+
+> 权限只存元数据、不进向量，改权限即时生效、无需重新 embedding。默认 `PERMISSION_ENABLED=false`，向后兼容现有部署。
+
 ## 支持的文件格式
 
 Dify 原生支持：PDF、Word(.doc/.docx)、Excel(.xls/.xlsx)、PPT(.ppt/.pptx)、TXT、Markdown(.md)、HTML、CSV、EML、JSON 等。
@@ -193,7 +221,10 @@ dify-kb-service/
 ├── Dockerfile
 ├── requirements.txt
 ├── .env.example
-└── README.md
+├── README.md
+├── API.md                       # 接口文档
+├── PERMISSION-DESIGN.md         # 文档权限功能设计方案（规划）
+└── WORKFLOW-CONFIG.md           # 带权限工作流配置手册（规划）
 ```
 
 ## 常见问题

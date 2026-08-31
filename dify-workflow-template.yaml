@@ -96,11 +96,8 @@ workflow:
       - data:
           desc: 输出检索结果
           outputs:
-            - label: records
-              value_type: array[object]
-              variable: records
             - label: result
-              value_type: string
+              value_type: array[object]
               variable: result
           selected: false
           title: 结束
@@ -110,10 +107,6 @@ workflow:
                 - knowledge-retrieval
                 - result
               variable: result
-            - value_selector:
-                - knowledge-retrieval
-                - records
-              variable: records
         id: end
         position:
           x: 680

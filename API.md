@@ -1,9 +1,13 @@
 # Dify 知识库网关服务 - API 接口文档
 
-> 版本：1.0.0
+> 版本：1.1.0（草案）
 > 基础路径：`http://localhost:8000`
 > 在线 Swagger 文档：`http://localhost:8000/docs`
 > 管理界面：`http://localhost:8000/admin`
+>
+> **文档权限功能（网关侧）已实现**：本文中标注 🔐 *权限扩展* 的接口与参数由网关代码提供
+> （实施拆分与状态见 [PERMISSION-DESIGN.md](PERMISSION-DESIGN.md) §6）；
+> 其中工作流画布侧过滤需按 [WORKFLOW-CONFIG.md](WORKFLOW-CONFIG.md) 手动配置。
 
 ---
 
@@ -25,6 +29,10 @@
 - [5. 查询召回](#5-查询召回)
   - [5.1 直接检索模式](#51-直接检索模式)
   - [5.2 工作流检索模式](#52-工作流检索模式)
+- [6. 文档权限管理 🔐 权限扩展](#6-文档权限管理-权限扩展)
+  - [6.1 初始化知识库权限字段](#61-初始化知识库权限字段)
+  - [6.2 读取文档权限](#62-读取文档权限)
+  - [6.3 更新文档权限](#63-更新文档权限)
 - [错误码说明](#错误码说明)
 - [完整调用示例](#完整调用示例)
 
@@ -33,6 +41,8 @@
 ## 概述
 
 本服务是基于 Dify 的知识库 HTTP 网关，提供文件上传（自动完成解析、分段、Embedding 向量化、向量入库）和查询召回能力。查询支持两种模式：直接检索和 Dify 工作流检索（可在 Dify 画布中可视化配置检索流水线）。
+
+文档权限功能（规划）：保存文档时写入权限元数据（密级/归属范围/用户白名单），查询时接收用户权限上下文，**仅在权限范围内完成预过滤、Rerank 排序与召回**，并在网关层做兜底二次校验。
 
 ## 通用说明
 
@@ -231,6 +241,25 @@ Content-Type: multipart/form-data
 | indexing_technique | string | 否 | high_quality | 索引方式：`high_quality`（高质量，使用 Embedding 模型）/ `economy`（经济，使用关键词索引） |
 | max_tokens | integer | 否 | 500 | 每个文本分段的最大 Token 数 |
 | separator | string | 否 | \n | 文本分段分隔符 |
+| permissions | string(JSON) | 否🔐 | - | **权限扩展**：文档权限信息，见下文示例。权限开关打开且未提供时按 `PERMISSION_UNTAGGED_POLICY` 处理（默认拒绝） |
+
+**permissions 字段结构 🔐 权限扩展**
+
+```json
+{
+  "level": 2,
+  "scope": "dept:rd",
+  "users": ["alice", "bob"]
+}
+```
+
+| 子字段 | 类型 | 说明 |
+|--------|------|------|
+| level | integer 1-5 | 密级，1=全员可见，5=最高密 |
+| scope | string | 归属部门/组（单值），如 `dept:rd` |
+| users | string[] | 用户白名单（密级不够但定向授权可见） |
+
+> 实现说明（规划）：Dify 的 `create-by-file` 接口不接受元数据入参，网关在文档创建成功后自动调用 Dify 文档元数据接口（`POST /datasets/{id}/documents/metadata`）补写权限标签，对调用方表现为一步完成。权限以文档级元数据（`perm_level`/`perm_scope`/`perm_users`）存储，修改权限无需重建索引。
 
 **请求示例（cURL）**
 
@@ -286,6 +315,7 @@ Content-Type: application/x-www-form-urlencoded
 | name | string | 是 | 文档名称 |
 | text | string | 是 | 文档文本内容 |
 | dataset_id | string | 否 | 知识库 ID，不传则使用默认知识库 |
+| permissions | string(JSON) | 否🔐 | **权限扩展**：同 [4.1](#41-上传文件自动-embedding--向量保存) 的 `permissions` 结构 |
 
 **请求示例（cURL）**
 
@@ -479,6 +509,29 @@ Content-Type: application/json
 | reranking_enable | boolean | 否 | true | 是否启用 Rerank 重排序 |
 | reranking_model | object | 否 | null | Rerank 模型配置，格式 `{"reranking_provider_name":"","reranking_model_name":""}`，不传使用知识库默认配置 |
 | metadata_filter | object | 否 | null | 元数据过滤条件 |
+| user_permissions | object | 条件必填🔐 | null | **权限扩展**：查询者权限上下文。`PERMISSION_ENABLED=true` 时必传，缺失返回 403 |
+
+**user_permissions 字段结构 🔐 权限扩展**
+
+```json
+{
+  "user_permissions": {
+    "user_id": "alice",
+    "level": 3,
+    "scopes": ["dept:rd", "dept:pm"]
+  }
+}
+```
+
+**权限召回行为（规划）**：
+
+1. 网关将 `user_permissions` 编译为 Dify 检索接口的 `retrieval_model.metadata_filtering_conditions`（逻辑 `or`）：
+   - `perm_level` `≤` `user.level`（密级达标）
+   - `perm_scope` `in` `user.scopes`（本部门文档）
+   - `perm_users` `contains` `,u:<user_id>,`（白名单授权）
+2. **过滤先于向量召回与 Rerank 发生**（Dify 预过滤），即 top_k、相似度排序只在权限范围内的文档集合中生效；
+3. 网关对返回 records 依据 `doc_metadata` 做兜底二次校验（未打标文档默认不可见），再截断至 `top_k`；
+4. 附带修正（规划）：当前 `metadata_filter` 参数未正确映射到 Dify 请求体（Dify 识别的是 `retrieval_model.metadata_filtering_conditions`），实施时一并修复。注意 Dify 过滤条件**仅支持单层 and/or、不支持嵌套**，权限条件组（or）与自定义 `metadata_filter` 同时存在时：优先下发权限条件组，`metadata_filter` 由网关在兜底过滤层执行。
 
 **请求示例**
 
@@ -565,6 +618,16 @@ Content-Type: application/json
 | use_workflow | boolean | 是 | - | 设为 `true` 使用工作流检索 |
 | workflow_app_id | string | 否 | 环境变量默认值 | Dify 工作流应用 ID（app-xxx） |
 | workflow_inputs | object | 否 | {"query": query} | 工作流输入变量，需与工作流开始节点定义的变量对应 |
+| user_permissions | object | 条件必填🔐 | null | **权限扩展**：同 5.1，结构一致 |
+
+**工作流模式权限行为 🔐 权限扩展**：
+
+1. 网关在调用工作流前，向 `workflow_inputs` **覆盖式注入**以下键（同名键强制覆写，防止调用方伪造）：
+   - `user_id` — 用户 ID
+   - `user_level` — 用户密级（对应文档元数据 `perm_level ≤ user_level` 过滤）
+   - `user_token` — 白名单匹配 token，形如 `,u:alice,`（对应 `perm_users contains` 过滤）
+2. **Dify 工作流画布需配套配置（非代码）**：开始节点声明上述变量；知识检索节点开启元数据过滤（手动模式），条件 value 以变量方式引用 `{{#开始.user_level#}}` / `{{#开始.user_token#}}`。详见 [PERMISSION-DESIGN.md](PERMISSION-DESIGN.md) 第 6 章执行方案 B 线（B1-B4）。
+3. `scopes` 多值过滤在当前 Dify 变量模板机制下不做预过滤保证，由网关对 records 的 `doc_metadata` 兜底校验；建议对"必须严格 AND 语义"的场景采用知识库隔离（每部门一个 dataset）。
 
 **请求示例**
 
@@ -609,6 +672,108 @@ Content-Type: application/json
 
 ---
 
+## 6. 文档权限管理 🔐 权限扩展
+
+> 本章接口已实现（网关侧）；依赖的 Dify 平台能力（元数据字段、文档元数据批量更新、检索元数据过滤）均已在当前 Dify 版本存在，无需平台二次开发。工作流画布侧的权限过滤配置见 [WORKFLOW-CONFIG.md](WORKFLOW-CONFIG.md)。
+
+### 6.1 初始化知识库权限字段
+
+为指定知识库幂等创建 3 个权限元数据字段（`perm_level`/number、`perm_scope`/string、`perm_users`/string）。上传接口在权限开关打开时会自动触发同等逻辑，本接口用于显式预建与存量库回填。
+
+**请求**
+
+```
+POST /api/v1/datasets/{dataset_id}/permissions/init
+```
+
+**响应示例**
+
+```json
+{
+  "success": true,
+  "fields": [
+    {"id": "m-001", "name": "perm_level", "type": "number", "created": true},
+    {"id": "m-002", "name": "perm_scope", "type": "string", "created": true},
+    {"id": "m-003", "name": "perm_users", "type": "string", "created": false}
+  ]
+}
+```
+
+> `created=false` 表示字段已存在，跳过创建。
+
+---
+
+### 6.2 读取文档权限
+
+查询指定文档当前的权限标签（来自 Dify 文档元数据）。
+
+**请求**
+
+```
+GET /api/v1/documents/{document_id}/permissions?dataset_id=xxx
+```
+
+**响应示例**
+
+```json
+{
+  "document_id": "doc-abc123-def456",
+  "dataset_id": "f47a1c2e-8b3d-4a5f-9c1e-2b3d4a5f6c7d",
+  "permissions": {
+    "level": 2,
+    "scope": "dept:rd",
+    "users": ["alice", "bob"]
+  }
+}
+```
+
+> 未打权限标签的文档返回 `permissions: null`。
+
+---
+
+### 6.3 更新文档权限
+
+修改单篇文档的权限标签。**仅更新 Dify 文档元数据，不触碰分段与向量，即时生效于后续检索，无需重建索引。**
+
+**请求**
+
+```
+PUT /api/v1/documents/{document_id}/permissions?dataset_id=xxx
+Content-Type: application/json
+```
+
+**请求体**
+
+```json
+{
+  "level": 4,
+  "scope": "dept:finance",
+  "users": ["cfo"]
+}
+```
+
+**响应示例**
+
+```json
+{
+  "success": true,
+  "document_id": "doc-abc123-def456",
+  "permissions": {"level": 4, "scope": "dept:finance", "users": ["cfo"]}
+}
+```
+
+**可见性判定规则**（与 5.1/5.2 查询侧一致，满足任一即可见）：
+
+| 规则 | 元数据条件 |
+|------|-----------|
+| 密级达标 | `perm_level ≤ user.level` |
+| 本部门 | `perm_scope ∈ user.scopes` |
+| 白名单 | `perm_users contains ",u:" + user.user_id + ","` |
+
+> 未打标签文档默认不可见（`PERMISSION_UNTAGGED_POLICY=deny`）。
+
+---
+
 ## 错误码说明
 
 | HTTP 状态码 | 说明 | 常见场景 |
@@ -616,6 +781,7 @@ Content-Type: application/json
 | 200 | 成功 | 请求正常处理 |
 | 400 | 请求参数错误 | 未指定 dataset_id 且未配置默认值；use_workflow=true 但未配置 workflow_app_id |
 | 401 | 未授权 | Dify API Key 无效或未配置 |
+| 403 | 权限上下文缺失 🔐 | 开启 PERMISSION_ENABLED 后，查询未携带 user_permissions，或上传未提供 permissions 且默认策略为 deny |
 | 404 | 资源不存在 | 知识库或文档不存在 |
 | 422 | 请求体验证失败 | 缺少必填字段或字段类型错误 |
 | 500 | 服务内部错误 | Dify 连接失败或处理异常 |
@@ -701,3 +867,15 @@ $result.records | ForEach-Object {
 6. 查询时传入 `use_workflow: true` 和 `workflow_app_id`
 
 修改工作流画布并重新发布后，检索流水线立即生效，无需重启网关服务。
+
+### 权限过滤的工作流配置步骤 🔐 权限扩展（画布侧需手动配置）
+
+以下均为 **Dify 画布配置操作，不涉及代码**（网关侧注入逻辑见 [PERMISSION-DESIGN.md](PERMISSION-DESIGN.md) A3.1/A3.2；**可逐步执行的完整操作手册见 [WORKFLOW-CONFIG.md](WORKFLOW-CONFIG.md)**）：
+
+1. **开始节点**新增变量：`user_id`（短文本）、`user_level`（数字或短文本）、`user_token`（短文本，形如 `,u:alice,`）
+2. **知识检索节点** → 元数据过滤 → 选择「手动设置」：
+   - 条件 1：`perm_level` `≤` `{{#开始.user_level#}}`（值类型切换为**变量**引用）
+   - 条件 2：`perm_users` `包含` `{{#开始.user_token#}}`
+   - 逻辑关系：或（OR）
+3. 确认「结束」节点输出的 `records` 保留各记录的 metadata（供网关兜底校验）
+4. 重新发布工作流

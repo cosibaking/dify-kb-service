@@ -7,12 +7,20 @@ services:
     ports:
       - "8000:8000"
     environment:
-      - DIFY_BASE_URL=${DIFY_BASE_URL:-http://host.docker.internal:5001/v1}
+      - DIFY_BASE_URL=${DIFY_BASE_URL:-http://host.docker.internal/v1}
       - DIFY_DATASET_API_KEY=${DIFY_DATASET_API_KEY}
       - DIFY_APP_API_KEY=${DIFY_APP_API_KEY}
       - DEFAULT_DATASET_ID=${DEFAULT_DATASET_ID}
       - DEFAULT_WORKFLOW_APP_ID=${DEFAULT_WORKFLOW_APP_ID}
       - LOG_LEVEL=${LOG_LEVEL:-info}
+      # ===== 文档权限（详见 PERMISSION-DESIGN.md）=====
+      - PERMISSION_ENABLED=${PERMISSION_ENABLED:-false}
+      - PERMISSION_FIELD_LEVEL=${PERMISSION_FIELD_LEVEL:-perm_level}
+      - PERMISSION_FIELD_SCOPE=${PERMISSION_FIELD_SCOPE:-perm_scope}
+      - PERMISSION_FIELD_USERS=${PERMISSION_FIELD_USERS:-perm_users}
+      - PERMISSION_UNTAGGED_POLICY=${PERMISSION_UNTAGGED_POLICY:-deny}
+      - PERMISSION_DEFAULT_LEVEL=${PERMISSION_DEFAULT_LEVEL:-1}
+      - PERMISSION_OVERFETCH_FACTOR=${PERMISSION_OVERFETCH_FACTOR:-4}
     restart: unless-stopped
     extra_hosts:
       - "host.docker.internal:host-gateway"

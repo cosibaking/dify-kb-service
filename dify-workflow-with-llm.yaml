@@ -118,12 +118,12 @@ workflow:
             - variable: answer
               label: answer
               value_type: string
-            - variable: records
-              label: records
+            - variable: result
+              label: result
               value_type: array[object]
           variables:
             - variable: answer
               value_selector: [llm, text]
-            - variable: records
-              value_selector: [knowledge-retrieval, records]
+            - variable: result
+              value_selector: [knowledge-retrieval, result]
   viewport: { x: 0, y: 0, zoom: 1 }

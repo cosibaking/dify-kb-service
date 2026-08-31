@@ -1,3 +1,4 @@
+import asyncio
 import httpx
 import json
 import logging
@@ -5,6 +6,10 @@ from typing import Optional, Dict, Any, List, Tuple
 from app.config import get_settings
 
 logger = logging.getLogger(__name__)
+
+
+class DocumentNotFound(Exception):
+    """Dify 返回 404：文档或知识库不存在"""
 
 
 class DifyClient:
@@ -16,6 +21,8 @@ class DifyClient:
         self.dataset_key = self.settings.dify_dataset_api_key
         self.app_key = self.settings.dify_app_api_key
         self._client = httpx.AsyncClient(timeout=120.0)
+        # dataset_id -> {field_name: {"id":..., "name":..., "type":...}}
+        self._metadata_field_cache: Dict[str, Dict[str, Dict[str, Any]]] = {}
 
     def _dataset_headers(self) -> Dict[str, str]:
         return {
@@ -166,6 +173,117 @@ class DifyClient:
         resp.raise_for_status()
         return resp.json()
 
+    async def get_document(self, dataset_id: str, document_id: str) -> Dict[str, Any]:
+        """获取单篇文档详情（含 doc_metadata）"""
+        url = f"{self.base_url}/datasets/{dataset_id}/documents/{document_id}"
+        resp = await self._client.get(url, headers=self._dataset_headers())
+        if resp.status_code == 404:
+            raise DocumentNotFound(f"文档不存在: {document_id}")
+        resp.raise_for_status()
+        return resp.json()
+
+    # ========== 文档元数据（权限打标） ==========
+
+    async def list_metadata_fields(self, dataset_id: str, refresh: bool = False) -> Dict[str, Dict[str, Any]]:
+        """获取知识库自定义元数据字段，返回 {name: {id, name, type}}（带缓存）"""
+        if not refresh and dataset_id in self._metadata_field_cache:
+            return self._metadata_field_cache[dataset_id]
+
+        url = f"{self.base_url}/datasets/{dataset_id}/metadata"
+        resp = await self._client.get(url, headers=self._dataset_headers())
+        resp.raise_for_status()
+        data = resp.json()
+        fields: Dict[str, Dict[str, Any]] = {}
+        for item in data.get("doc_metadata") or []:
+            if isinstance(item, dict) and item.get("name"):
+                fields[str(item["name"])] = item
+        self._metadata_field_cache[dataset_id] = fields
+        return fields
+
+    async def create_metadata_field(self, dataset_id: str, name: str, field_type: str) -> Dict[str, Any]:
+        """创建元数据字段。field_type: string / number / time。返回 {id, name, type}"""
+        url = f"{self.base_url}/datasets/{dataset_id}/metadata"
+        payload = {"type": field_type, "name": name}
+        headers = {**self._dataset_headers(), "Content-Type": "application/json"}
+        resp = await self._client.post(url, json=payload, headers=headers)
+        if resp.status_code >= 400:
+            logger.error(f"Dify create metadata field error: {resp.status_code} {resp.text}")
+        resp.raise_for_status()
+        field = resp.json()
+        self._metadata_field_cache.setdefault(dataset_id, {})[name] = field
+        return field
+
+    async def ensure_permission_fields(self, dataset_id: str) -> List[Dict[str, Any]]:
+        """幂等确保 3 个权限元数据字段存在。
+
+        返回 [{"id","name","type","created"}]，created=false 表示已存在。
+        """
+        wanted = [
+            (self.settings.permission_field_level, "number"),
+            (self.settings.permission_field_scope, "string"),
+            (self.settings.permission_field_users, "string"),
+        ]
+        existing = await self.list_metadata_fields(dataset_id, refresh=True)
+        result: List[Dict[str, Any]] = []
+        for name, ftype in wanted:
+            if name in existing:
+                result.append({"id": existing[name].get("id"), "name": name, "type": ftype, "created": False})
+            else:
+                field = await self.create_metadata_field(dataset_id, name, ftype)
+                result.append({"id": field.get("id"), "name": name, "type": ftype, "created": True})
+        return result
+
+    async def update_document_metadata(
+        self,
+        dataset_id: str,
+        document_id: str,
+        values: Dict[str, Any],
+        partial_update: bool = True,
+        retries: int = 3,
+    ) -> None:
+        """按字段名写入文档元数据（Dify 批量绑定接口的单文档封装）。
+
+        - values: {field_name: value}，value=None 表示清除该字段
+        - name -> id 解析依赖 list_metadata_fields 缓存
+        - Dify 对同一文档的元数据操作有 redis 锁，锁冲突返回 500，指数退避重试
+        """
+        if not values:
+            return
+        fields = await self.list_metadata_fields(dataset_id)
+        missing = [n for n in values if n not in fields]
+        if missing:
+            fields = await self.list_metadata_fields(dataset_id, refresh=True)
+            missing = [n for n in values if n not in fields]
+        if missing:
+            raise ValueError(f"元数据字段不存在，请先调用 permissions/init: {missing}")
+
+        metadata_list = [
+            {"id": fields[name]["id"], "name": name, "value": value}
+            for name, value in values.items()
+        ]
+        payload = {
+            "operation_data": [
+                {"document_id": document_id, "metadata_list": metadata_list, "partial_update": partial_update}
+            ]
+        }
+        url = f"{self.base_url}/datasets/{dataset_id}/documents/metadata"
+        headers = {**self._dataset_headers(), "Content-Type": "application/json"}
+
+        last_error = ""
+        for attempt in range(retries):
+            resp = await self._client.post(url, json=payload, headers=headers)
+            if resp.status_code < 400:
+                return
+            last_error = f"{resp.status_code} {resp.text}"
+            if resp.status_code >= 500 and "metadata operation is running" in resp.text:
+                wait = 0.5 * (2**attempt)
+                logger.warning(f"Dify metadata lock busy, retry {attempt + 1}/{retries} in {wait}s")
+                await asyncio.sleep(wait)
+                continue
+            break
+        logger.error(f"Dify update document metadata error: {last_error}")
+        raise RuntimeError(f"更新文档元数据失败: {last_error}")
+
     # ========== 检索召回 ==========
 
     async def retrieve(
@@ -177,30 +295,38 @@ class DifyClient:
         search_method: str = "hybrid_search",
         reranking_enable: bool = True,
         reranking_model: Optional[Dict[str, str]] = None,
-        metadata_filter: Optional[Dict[str, Any]] = None,
+        metadata_filtering_conditions: Optional[Dict[str, Any]] = None,
     ) -> Dict[str, Any]:
         """
         直接检索知识库（不走工作流）
         支持向量检索、关键词检索、混合检索，可选 Rerank
+
+        metadata_filtering_conditions: Dify 元数据预过滤条件
+        （{logical_operator, conditions:[{name, comparison_operator, value}]}），
+        注入 retrieval_model.metadata_filtering_conditions，过滤先于向量召回与 Rerank。
         """
         url = f"{self.base_url}/datasets/{dataset_id}/retrieve"
 
+        # 字段契约对齐 Dify RetrievalModel（api/services/entities/knowledge_entities）：
+        # score_threshold_enabled 为必填；metadata_filtering_mode 不是其字段（服务端检测到
+        # metadata_filtering_conditions 即按 manual 执行），多余的顶层键会被 pydantic 静默丢弃。
         retrieval_model = {
             "search_method": search_method,
             "reranking_enable": reranking_enable,
-            "reranking_mode": "reranking_model" if reranking_enable else "weighted_score",
+            "reranking_mode": "reranking_model" if reranking_enable else None,
             "weights": None,
             "reranking_model": reranking_model or {"reranking_provider_name": "", "reranking_model_name": ""},
             "top_k": top_k,
             "score_threshold": score_threshold,
+            "score_threshold_enabled": bool(score_threshold),
         }
+        if metadata_filtering_conditions:
+            retrieval_model["metadata_filtering_conditions"] = metadata_filtering_conditions
 
         payload = {
             "query": query,
             "retrieval_model": retrieval_model,
         }
-        if metadata_filter:
-            payload["metadata_filter"] = metadata_filter
 
         headers = {**self._dataset_headers(), "Content-Type": "application/json"}
         resp = await self._client.post(url, json=payload, headers=headers)
