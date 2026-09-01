@@ -101,14 +101,18 @@
 
 ## 5. 配置项（.env 新增）
 
+> 以下为**实现后的实际取值**（`app/config.py`）；`.env.example` 同步给出。
+
 ```env
-PERMISSION_ENABLED=false              # 总开关，默认关闭保持向后兼容
+PERMISSION_ENABLED=true               # 总开关；进程内置默认与 .env.example 均为 true，
+                                      # docker-compose.yml 显式给 ${PERMISSION_ENABLED:-false} 以保持旧部署行为
 PERMISSION_FIELD_LEVEL=perm_level     # 密级字段名
 PERMISSION_FIELD_SCOPE=perm_scope     # 范围字段名
 PERMISSION_FIELD_USERS=perm_users     # 白名单字段名
-PERMISSION_UNTAGGED_POLICY=deny       # 未标注文档策略: deny / allow / default-level
-PERMISSION_DEFAULT_LEVEL=1            # 上传未传 permissions 且策略非 deny 时的默认密级
-PERMISSION_OVERFETCH_FACTOR=3         # 直检模式超取倍数
+PERMISSION_UNTAGGED_POLICY=deny       # 未标注文档策略: deny / allow / default
+PERMISSION_DEFAULT_LEVEL=1            # 上传未传 permissions 且策略为 default 时的默认密级
+PERMISSION_OVERFETCH_FACTOR=4         # 直检模式超取倍数（兜底过滤后截回 top_k）
+PERMISSION_OVERFETCH_MAX=100          # 超取后的绝对条数上限
 ```
 
 ---
@@ -146,7 +150,7 @@ B 线【Dify 工作流配置】 Dify 控制台/画布（Dify 管理员，零代�
 |---|------|------------------------------|------------|----------|
 | ✅ A0.1 | 新增权限配置项 | [config.py](app/config.py) `Settings.__init__`；`.env.example` | 增加 §5 的 7 个 `PERMISSION_*` 字段，全部带默认值、缺省关闭 | 不配置任何 env 时行为与 v1.0.0 完全一致 |
 | ✅ A0.2 | 权限核心模块（新增） | 新文件 `app/permission.py` | `UserPermissions` / `DocumentPermissions` Pydantic 模型；`to_tokens(user)` 生成 `,u:<id>,`；`is_visible(doc_metadata, user, policy)` 判定函数（§3.3 并集规则）；`build_filtering_conditions(user, fields)` 编译器 | 单测通过（A5.1 覆盖），模型被其余任务复用 |
-| ✅ A1.1 | 元数据 API 封装 | [dify_client.py](app/dify_client.py) 新增方法 | `list_metadata_fields` / `create_metadata_field` / `update_document_metadata`；name→id 解析并按 dataset 缓存；409/锁冲突（`document_metadata_lock`）指数重试 | 对同一文档重复补写标签幂等，无重复字段 |
+| ✅ A1.1 | 元数据 API 封装 | [dify_client.py](app/dify_client.py) 新增方法 | `list_metadata_fields` / `create_metadata_field` / `update_document_metadata`；name→id 解析并按 dataset 缓存；409/锁冲突（`document_metadata_lock`）在 `METADATA_RETRY_BUDGET_SECONDS` **总时长预算**内指数退避重试，超预算即放弃同步重试并抛 `UpstreamTaggingFailed`，由 [tagging.py](app/tagging.py) 的后台补偿队列重放 | 对同一文档重复补写标签幂等，无重复字段；上游锁竞争不会拖住上传请求 |
 | ✅ A1.2 | 权限字段幂等初始化 | 同上新增 `ensure_permission_fields(dataset_id)`；[documents.py](app/routes/documents.py) 新增 `POST /datasets/{id}/permissions/init` | 检查后缺哪个建哪个（number/string/string 三字段，名称取配置值） | 连续调用两次无副作用；Dify 控制台元数据面板可见 3 字段 |
 | ✅ A1.3 | 上传携带权限（两步写入） | [documents.py](app/routes/documents.py) `upload` / `upload_text`；[models.py](app/models.py) 表单/响应模型 | 创建成功后取 `document.id` → ensure 字段 → 补写 `perm_*` 三元标签；`permissions` 为可选 JSON 字段，缺省按 `PERMISSION_UNTAGGED_POLICY`/`DEFAULT_LEVEL` 处理 | 上传响应可回读标签；Dify 控制台文档行显示元数据（=B0 前置条件） |
 | ✅ A1.4 | 权限读写管理接口 | [documents.py](app/routes/documents.py) 新增 `GET/PUT /documents/{id}/permissions` | PUT 内部走 batch metadata `partial_update=true`；GET 反解析 doc_metadata → JSON | 改标签后 GET 立即回读新值 |

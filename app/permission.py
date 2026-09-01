@@ -48,13 +48,14 @@ def parse_users_token(value: Any) -> List[str]:
     for part in str(value).split(_TOKEN_SEP):
         part = part.strip()
         if part.startswith(_TOKEN_PREFIX):
-            ids.append(part[len(_TOKEN_PREFIX):])
+            ids.append(part[len(_TOKEN_PREFIX) :])
         elif part:
             ids.append(part)
     return ids
 
 
 # ===== Dify 预过滤条件编译 =====
+
 
 def build_filtering_conditions(
     user_id: str,
@@ -88,6 +89,7 @@ def build_filtering_conditions(
 
 
 # ===== doc_metadata 归一化与提取 =====
+
 
 def normalize_doc_metadata(raw: Any) -> Dict[str, Any]:
     """归一化文档元数据。
@@ -151,6 +153,7 @@ def coerce_level(value: Any) -> Optional[int]:
 
 # ===== 兜底可见性判定（唯一权威层）=====
 
+
 def is_visible(
     doc_metadata: Any,
     *,
@@ -182,9 +185,7 @@ def is_visible(
         return True
     if scope and scope in (user_scopes or []):
         return True
-    if user_id and user_id in users:
-        return True
-    return False
+    return bool(user_id) and user_id in users
 
 
 def filter_records(
@@ -218,6 +219,7 @@ def filter_records(
 
 
 # ===== 自定义 metadata_filter 本地求值器 =====
+
 
 class UnsupportedFilterError(ValueError):
     """metadata_filter 含本地求值器不支持的结构或操作符。"""
@@ -282,19 +284,16 @@ def _eval_condition(norm: Dict[str, Any], cond: Dict[str, Any]) -> bool:
             return False
         return _NUM_OPS[op](a, b)
 
-    a = str(actual)
+    text = str(actual)
     if op == "is":
-        return a == str(target)
+        return text == str(target)
     if op == "is not":
-        return a != str(target)
+        return text != str(target)
     if op in _STR_OPS:
-        return _STR_OPS[op](a, str(target))
-    if op == "in":
-        items = [s.strip() for s in str(target).split(",")] if not isinstance(target, list) else [str(t) for t in target]
-        return a in items
-    if op == "not in":
-        items = [s.strip() for s in str(target).split(",")] if not isinstance(target, list) else [str(t) for t in target]
-        return a not in items
+        return _STR_OPS[op](text, str(target))
+    # op 已过白名单校验，剩下的只有 in / not in
+    items = [str(t) for t in target] if isinstance(target, list) else [s.strip() for s in str(target).split(",")]
+    return text in items if op == "in" else text not in items
 
 
 def evaluate_metadata_filter(doc_metadata: Any, metadata_filter: Dict[str, Any]) -> bool:

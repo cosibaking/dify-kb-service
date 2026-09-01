@@ -198,6 +198,8 @@
         <div class="card">
           <div class="card-title">API 连接设置</div>
           <div class="form-group"><label>API 基础地址</label><input type="text" id="settingApiUrl" placeholder="http://localhost:8000"><p style="font-size:12px;color:#64748b;margin-top:4px;">管理界面调用的后端 API 地址，默认当前域名</p></div>
+          <div class="form-group"><label>网关 API Key</label><input type="password" id="settingToken" placeholder="Bearer Token" autocomplete="off"><p style="font-size:12px;color:#64748b;margin-top:4px;">对应服务端 GATEWAY_API_KEYS 中的某一个密钥，仅保存在浏览器 localStorage</p></div>
+          <div class="form-group"><label>终端用户 ID</label><input type="text" id="settingEndUser" placeholder="alice" autocomplete="off"><p style="font-size:12px;color:#64748b;margin-top:4px;">用于文档级权限判定的可信身份（X-End-User-Id），留空则只能访问无需终端身份的健康检查</p></div>
           <button class="btn btn-primary" onclick="saveSettings()">保存设置</button>
         </div>
         <div class="card">
@@ -218,10 +220,33 @@ const state = {
   apiBase: localStorage.getItem('kb_api_base') || window.location.origin,
   datasets: [],
   currentDataset: localStorage.getItem('kb_current_dataset') || '',
+  // 网关凭据与终端用户身份：后端默认开启鉴权，缺 Authorization 一律 401
+  token: localStorage.getItem('kb_gateway_token') || '',
+  endUser: localStorage.getItem('kb_end_user') || '',
   health: null,
 };
+// 所有 HTML 字符串模板必须经此转义：知识库名/文档名/检索内容均来自上游 Dify，属于不可信数据
+function esc(value) {
+  if (value === null || value === undefined) return '';
+  return String(value)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+function authHeaders() {
+  const headers = {};
+  if (state.token) headers['Authorization'] = 'Bearer ' + state.token;
+  if (state.endUser) headers['X-End-User-Id'] = state.endUser;
+  return headers;
+}
 function api(path, options = {}) {
-  return fetch(state.apiBase + path, { headers: { 'Content-Type': 'application/json', ...(options.headers || {}) }, ...options }).then(async r => {
+  const { headers, ...rest } = options;
+  return fetch(state.apiBase + path, {
+    ...rest,
+    headers: { 'Content-Type': 'application/json', ...authHeaders(), ...(headers || {}) },
+  }).then(async r => {
     const data = await r.json().catch(() => ({}));
     if (!r.ok) throw new Error(data.detail || data.message || `HTTP ${r.status}`);
     return data;
@@ -238,7 +263,7 @@ function fmtDate(s) { if (!s) return '-'; return new Date(s).toLocaleString('zh-
 function statusTag(status) {
   const map = { completed: ['tag-green', '已完成'], waiting: ['tag-yellow', '等待中'], parsing: ['tag-blue', '解析中'], splitting: ['tag-blue', '分段中'], indexing: ['tag-blue', '向量化中'], error: ['tag-red', '失败'] };
   const [cls, text] = map[status] || ['tag-gray', status || '-'];
-  return `<span class="tag ${cls}">${text}</span>`;
+  return `<span class="tag ${cls}">${esc(text)}</span>`;
 }
 document.querySelectorAll('.nav-item').forEach(item => {
   item.addEventListener('click', () => {
@@ -255,23 +280,38 @@ document.querySelectorAll('.nav-item').forEach(item => {
   });
 });
 async function checkHealth() {
-  try {
-    const h = await api('/health');
-    state.health = h;
-    const badge = document.getElementById('statusBadge');
-    const text = document.getElementById('statusText');
-    if (h.dify_connected) { badge.className = 'status-badge ok'; text.textContent = 'Dify 已连接'; }
-    else { badge.className = 'status-badge err'; text.textContent = 'Dify 未连接'; }
-    document.getElementById('statConn').textContent = h.dify_connected ? '正常' : '异常';
-    document.getElementById('statApi').textContent = h.dify_base_url;
-    document.getElementById('apiUrlDisplay').textContent = 'API: ' + state.apiBase;
-    return h;
-  } catch (e) {
-    document.getElementById('statusBadge').className = 'status-badge err';
-    document.getElementById('statusText').textContent = '服务不可达';
+  // /health 只表示网关进程存活（不打上游）；Dify 连通性看 /ready
+  // /ready 在依赖不可用时返回 503，但响应体仍需解析，因此不走 api() 的抛错逻辑
+  let live = null;
+  try { live = await api('/health'); } catch (e) { live = null; }
+  const badge = document.getElementById('statusBadge');
+  const text = document.getElementById('statusText');
+  if (!live) {
+    badge.className = 'status-badge err';
+    text.textContent = '服务不可达';
     document.getElementById('statConn').textContent = '离线';
+    state.health = null;
     return null;
   }
+  let ready = null;
+  try {
+    const r = await fetch(state.apiBase + '/ready');
+    ready = await r.json().catch(() => null);
+  } catch (e) { ready = null; }
+  const h = Object.assign({ version: live.version, dify_connected: false, dify_base_url: '--', reason: '就绪探测失败' }, ready || {});
+  h.version = live.version || h.version;
+  state.health = h;
+  if (h.dify_connected) {
+    badge.className = 'status-badge ok';
+    text.textContent = 'Dify 已连接';
+  } else {
+    badge.className = 'status-badge err';
+    text.textContent = h.reason ? `Dify 异常：${h.reason}` : 'Dify 未连接';
+  }
+  document.getElementById('statConn').textContent = h.dify_connected ? '正常' : '异常';
+  document.getElementById('statApi').textContent = h.dify_base_url;
+  document.getElementById('apiUrlDisplay').textContent = 'API: ' + state.apiBase;
+  return h;
 }
 async function loadOverview() {
   const h = await checkHealth();
@@ -284,9 +324,9 @@ async function loadOverview() {
   }
   const configHtml = `
     <div class="config-row"><span class="key">服务状态</span><span class="val">${h ? (h.dify_connected ? '<span style="color:#16a34a">已连接</span>' : '<span style="color:#dc2626">未连接</span>') : '离线'}</span></div>
-    <div class="config-row"><span class="key">Dify API 地址</span><span class="val">${h ? h.dify_base_url : '--'}</span></div>
-    <div class="config-row"><span class="key">网关 API 地址</span><span class="val">${state.apiBase}</span></div>
-    <div class="config-row"><span class="key">当前知识库</span><span class="val">${state.currentDataset || '未选择'}</span></div>`;
+    <div class="config-row"><span class="key">Dify API 地址</span><span class="val">${h ? esc(h.dify_base_url) : '--'}</span></div>
+    <div class="config-row"><span class="key">网关 API 地址</span><span class="val">${esc(state.apiBase)}</span></div>
+    <div class="config-row"><span class="key">当前知识库</span><span class="val">${esc(state.currentDataset || '未选择')}</span></div>`;
   document.getElementById('overviewConfig').innerHTML = configHtml;
 }
 async function loadDatasets() {
@@ -297,11 +337,11 @@ async function loadDatasets() {
     if (list.length === 0) { document.getElementById('datasetsList').innerHTML = '<div class="empty"><div class="icon">📚</div>暂无知识库，请先创建</div>'; return; }
     let html = '<table><thead><tr><th>名称</th><th>描述</th><th>文档数</th><th>字数</th><th>创建时间</th><th>操作</th></tr></thead><tbody>';
     for (const d of list) {
-      html += `<tr><td><strong>${d.name}</strong><br><span style="font-size:11px;color:#94a3b8;">${d.id}</span></td><td>${d.description || '-'}</td><td>${d.document_count ?? '-'}</td><td>${d.word_count ?? '-'}</td><td>${fmtDate(d.created_at)}</td><td><button class="btn btn-secondary btn-sm" onclick="selectDataset('${d.id}','${d.name.replace(/'/g,"\\'")}')">选择</button></td></tr>`;
+      html += `<tr><td><strong>${esc(d.name)}</strong><br><span style="font-size:11px;color:#94a3b8;">${esc(d.id)}</span></td><td>${esc(d.description || '-')}</td><td>${esc(d.document_count ?? '-')}</td><td>${esc(d.word_count ?? '-')}</td><td>${esc(fmtDate(d.created_at))}</td><td><button class="btn btn-secondary btn-sm" data-dataset-id="${esc(d.id)}" data-dataset-name="${esc(d.name)}" onclick="selectDatasetFromButton(this)">选择</button></td></tr>`;
     }
     html += '</tbody></table>';
     document.getElementById('datasetsList').innerHTML = html;
-  } catch (e) { document.getElementById('datasetsList').innerHTML = `<div class="empty">加载失败: ${e.message}</div>`; }
+  } catch (e) { document.getElementById('datasetsList').innerHTML = `<div class="empty">加载失败: ${esc(e.message)}</div>`; }
 }
 async function createDataset() {
   const name = document.getElementById('newDatasetName').value.trim();
@@ -321,12 +361,16 @@ function selectDataset(id, name) {
   toast(`已选择知识库: ${name}`, 'success');
   document.querySelector('.nav-item[data-page="documents"]').click();
 }
+// 名称可能含引号/尖括号，走 data-* 属性传递，避免拼进内联 onclick 造成脚本注入
+function selectDatasetFromButton(btn) {
+  selectDataset(btn.dataset.datasetId, btn.dataset.datasetName);
+}
 async function loadDatasetsForSelect() {
   try {
     const ds = await api('/api/v1/datasets?page=1&limit=100');
     const list = ds.data || ds.items || [];
     const sel = document.getElementById('docDatasetSelect');
-    sel.innerHTML = list.map(d => `<option value="${d.id}" ${d.id === state.currentDataset ? 'selected' : ''}>${d.name}</option>`).join('');
+    sel.innerHTML = list.map(d => `<option value="${esc(d.id)}" ${d.id === state.currentDataset ? 'selected' : ''}>${esc(d.name)}</option>`).join('');
     if (!state.currentDataset && list[0]) { state.currentDataset = list[0].id; localStorage.setItem('kb_current_dataset', list[0].id); }
   } catch (e) {}
 }
@@ -344,9 +388,19 @@ async function handleFiles(files) {
   if (!state.currentDataset) { toast('请先选择知识库', 'error'); return; }
   const progress = document.getElementById('uploadProgress');
   progress.innerHTML = '';
+  let ok = 0;
   for (const file of files) {
     const itemId = 'up-' + Date.now() + '-' + Math.random().toString(36).slice(2, 6);
-    progress.innerHTML += `<div id="${itemId}" style="padding:8px 12px;background:#f8fafc;border-radius:6px;margin-bottom:8px;display:flex;justify-content:space-between;align-items:center;"><span>${file.name} (${(file.size/1024).toFixed(1)} KB)</span><span class="tag tag-blue">上传中...</span></div>`;
+    const row = document.createElement('div');
+    row.id = itemId;
+    row.style.cssText = 'padding:8px 12px;background:#f8fafc;border-radius:6px;margin-bottom:8px;display:flex;justify-content:space-between;align-items:center;';
+    const label = document.createElement('span');
+    label.textContent = `${file.name} (${(file.size / 1024).toFixed(1)} KB)`;
+    const tag = document.createElement('span');
+    tag.className = 'tag tag-blue';
+    tag.textContent = '上传中...';
+    row.append(label, tag);
+    progress.appendChild(row);
     try {
       const formData = new FormData();
       formData.append('file', file);
@@ -354,47 +408,83 @@ async function handleFiles(files) {
       formData.append('indexing_technique', document.getElementById('indexingTechnique').value);
       formData.append('max_tokens', document.getElementById('maxTokens').value);
       formData.append('separator', document.getElementById('separator').value);
-      const res = await fetch(state.apiBase + '/api/v1/documents/upload', { method: 'POST', body: formData });
-      const data = await res.json();
+      // FormData 的 Content-Type 必须由浏览器带 boundary，这里只补鉴权头
+      const res = await fetch(state.apiBase + '/api/v1/documents/upload', {
+        method: 'POST',
+        headers: authHeaders(),
+        body: formData,
+      });
+      const data = await res.json().catch(() => ({}));
       const item = document.getElementById(itemId);
-      if (data.success) {
-        item.querySelector('.tag').outerHTML = `<span class="tag tag-green">已提交，索引中</span> <button class="btn btn-secondary btn-sm" onclick="checkIndexStatus('${data.document_id}',this)">查进度</button>`;
+      const currentTag = () => item.querySelector('.tag');
+      // 后端契约：失败一律非 2xx + detail；200 即文档已入库
+      if (res.ok) {
+        ok++;
+        currentTag().className = 'tag tag-green';
+        currentTag().textContent = '已提交，索引中';
+        const btn = document.createElement('button');
+        btn.className = 'btn btn-secondary btn-sm';
+        // 索引进度按 batch 查询，上游未回 batch 时退回 document_id
+        const batch = data.batch || data.document_id || '';
+        btn.onclick = () => checkIndexStatus(batch, btn);
+        btn.textContent = '查进度';
+        item.appendChild(btn);
+        if (data.permissions_tagged === false) {
+          // 部分成功：文档已建但权限标签没写上，必须提示补打标，否则会退回未打标策略
+          const warn = document.createElement('span');
+          warn.className = 'tag tag-red';
+          // 网关有后台补偿队列时先等自动重放，仍需在文档列表核对结果
+          warn.textContent = data.permissions_queued
+            ? '权限标签写入失败，网关后台补偿中，请稍后核对'
+            : '权限标签写入失败，请到文档列表重新打标';
+          item.appendChild(warn);
+          toast(`「${file.name}」标签写入失败: ${data.permissions_error || ''}`, 'error');
+        }
       } else {
-        item.querySelector('.tag').outerHTML = `<span class="tag tag-red">失败: ${data.error || '未知错误'}</span>`;
+        currentTag().className = 'tag tag-red';
+        currentTag().textContent = `失败: ${data.detail || `HTTP ${res.status}`}`;
       }
     } catch (e) {
-      document.getElementById(itemId).querySelector('.tag').outerHTML = `<span class="tag tag-red">错误: ${e.message}</span>`;
+      const item = document.getElementById(itemId);
+      item.querySelector('.tag').className = 'tag tag-red';
+      item.querySelector('.tag').textContent = `错误: ${e.message}`;
     }
   }
-  toast('文件上传处理完成', 'success');
+  if (ok === files.length) {
+    toast(`已提交 ${ok} 个文件`, 'success');
+  } else {
+    toast(`提交完成：成功 ${ok}/${files.length}，失败请看列表`, 'error');
+  }
   loadDocuments();
 }
 async function checkIndexStatus(docId, btn) {
   try {
-    const res = await api(`/api/v1/documents/${docId}/status?dataset_id=${state.currentDataset}`);
+    const res = await api(`/api/v1/documents/${encodeURIComponent(docId)}/status?dataset_id=${encodeURIComponent(state.currentDataset)}`);
     const docs = res.data || res.documents || [];
     const doc = docs[0] || res;
     const status = doc.indexing_status || res.indexing_status || 'unknown';
-    btn.outerHTML = statusTag(status);
+    const holder = document.createElement('template');
+    holder.innerHTML = statusTag(status);
+    btn.replaceWith(holder.content.firstChild);
   } catch (e) { toast('查询失败: ' + e.message, 'error'); }
 }
 async function loadDocuments() {
   if (!state.currentDataset) { document.getElementById('documentsList').innerHTML = '<div class="empty">请先选择知识库</div>'; return; }
   try {
-    const res = await api(`/api/v1/documents?dataset_id=${state.currentDataset}&page=1&limit=100`);
+    const res = await api(`/api/v1/documents?dataset_id=${encodeURIComponent(state.currentDataset)}&page=1&limit=100`);
     const list = res.data || res.items || [];
     if (list.length === 0) { document.getElementById('documentsList').innerHTML = '<div class="empty"><div class="icon">📄</div>暂无文档</div>'; return; }
     let html = '<table><thead><tr><th>文件名</th><th>状态</th><th>字数</th><th>分段数</th><th>上传时间</th><th>操作</th></tr></thead><tbody>';
     for (const d of list) {
-      html += `<tr><td><strong>${d.name}</strong><br><span style="font-size:11px;color:#94a3b8;">${d.id}</span></td><td>${statusTag(d.indexing_status)}</td><td>${d.word_count ?? '-'}</td><td>${d.chunk_count ?? '-'}</td><td>${fmtDate(d.created_at)}</td><td><button class="btn btn-secondary btn-sm" onclick="checkDocStatus('${d.id}')">进度</button> <button class="btn btn-danger btn-sm" onclick="deleteDocument('${d.id}','${d.name.replace(/'/g,"\\'")}')">删除</button></td></tr>`;
+      html += `<tr><td><strong>${esc(d.name)}</strong><br><span style="font-size:11px;color:#94a3b8;">${esc(d.id)}</span></td><td>${statusTag(d.indexing_status)}</td><td>${esc(d.word_count ?? '-')}</td><td>${esc(d.chunk_count ?? '-')}</td><td>${esc(fmtDate(d.created_at))}</td><td><button class="btn btn-secondary btn-sm" data-doc-id="${esc(d.id)}" onclick="checkDocStatus(this.dataset.docId)">进度</button> <button class="btn btn-danger btn-sm" data-doc-id="${esc(d.id)}" data-doc-name="${esc(d.name)}" onclick="deleteDocument(this.dataset.docId,this.dataset.docName)">删除</button></td></tr>`;
     }
     html += '</tbody></table>';
     document.getElementById('documentsList').innerHTML = html;
-  } catch (e) { document.getElementById('documentsList').innerHTML = `<div class="empty">加载失败: ${e.message}</div>`; }
+  } catch (e) { document.getElementById('documentsList').innerHTML = `<div class="empty">加载失败: ${esc(e.message)}</div>`; }
 }
 async function checkDocStatus(docId) {
   try {
-    const res = await api(`/api/v1/documents/${docId}/status?dataset_id=${state.currentDataset}`);
+    const res = await api(`/api/v1/documents/${encodeURIComponent(docId)}/status?dataset_id=${encodeURIComponent(state.currentDataset)}`);
     const docs = res.data || res.documents || [];
     const doc = docs[0] || res;
     toast(`索引状态: ${doc.indexing_status || '未知'}`, 'info');
@@ -403,7 +493,7 @@ async function checkDocStatus(docId) {
 async function deleteDocument(docId, name) {
   if (!confirm(`确定删除文档「${name}」？此操作不可恢复。`)) return;
   try {
-    await api(`/api/v1/documents/${docId}?dataset_id=${state.currentDataset}`, { method: 'DELETE' });
+    await api(`/api/v1/documents/${encodeURIComponent(docId)}?dataset_id=${encodeURIComponent(state.currentDataset)}`, { method: 'DELETE' });
     toast('文档已删除', 'success');
     loadDocuments();
   } catch (e) { toast('删除失败: ' + e.message, 'error'); }
@@ -413,7 +503,7 @@ async function loadDatasetsForQuery() {
     const ds = await api('/api/v1/datasets?page=1&limit=100');
     const list = ds.data || ds.items || [];
     const sel = document.getElementById('queryDatasetSelect');
-    sel.innerHTML = list.map(d => `<option value="${d.id}" ${d.id === state.currentDataset ? 'selected' : ''}>${d.name}</option>`).join('');
+    sel.innerHTML = list.map(d => `<option value="${esc(d.id)}" ${d.id === state.currentDataset ? 'selected' : ''}>${esc(d.name)}</option>`).join('');
   } catch (e) {}
 }
 function toggleWorkflowMode() {
@@ -438,44 +528,57 @@ async function runQuery() {
   try {
     const res = await api('/api/v1/query', { method: 'POST', body: JSON.stringify(body) });
     document.getElementById('queryCount').textContent = `共 ${res.total || res.records?.length || 0} 条结果`;
-    if (!res.success) { document.getElementById('queryResults').innerHTML = `<div class="empty" style="color:#dc2626;">查询失败: ${res.error || '未知错误'}</div>`; return; }
+    const workflowHtml = res.workflow_output
+      ? '<div class="card-title" style="margin-top:16px;">工作流输出</div><div class="code-block">' + esc(JSON.stringify(res.workflow_output, null, 2)) + '</div>'
+      : '';
     if (!res.records || res.records.length === 0) {
-      let extra = '';
-      if (res.workflow_output) extra = '<div class="card-title" style="margin-top:16px;">工作流输出</div><div class="code-block">' + JSON.stringify(res.workflow_output, null, 2) + '</div>';
-      document.getElementById('queryResults').innerHTML = '<div class="empty"><div class="icon">🔍</div>未找到相关结果' + extra + '</div>';
+      document.getElementById('queryResults').innerHTML = '<div class="empty"><div class="icon">🔍</div>未找到相关结果</div>' + workflowHtml;
       return;
     }
     let html = '';
     for (const r of res.records) {
-      html += `<div class="result-item"><span class="score">${(r.score * 100).toFixed(1)}%</span><div class="title">${r.title || '无标题'}</div><div class="content">${r.content}</div><div class="meta">${r.segment_id ? 'ID: ' + r.segment_id : ''} ${r.metadata ? '· ' + JSON.stringify(r.metadata) : ''}</div></div>`;
+      const score = Number.isFinite(r.score) ? (r.score * 100).toFixed(1) : '-';
+      html += `<div class="result-item"><span class="score">${esc(score)}%</span><div class="title">${esc(r.title || '无标题')}</div><div class="content">${esc(r.content)}</div><div class="meta">${r.segment_id ? 'ID: ' + esc(r.segment_id) : ''} ${r.metadata ? '· ' + esc(JSON.stringify(r.metadata)) : ''}</div></div>`;
     }
-    if (res.workflow_output) html += '<div class="card-title" style="margin-top:16px;">工作流原始输出</div><div class="code-block">' + JSON.stringify(res.workflow_output, null, 2) + '</div>';
-    document.getElementById('queryResults').innerHTML = html;
+    document.getElementById('queryResults').innerHTML = html + workflowHtml;
   } catch (e) {
-    document.getElementById('queryResults').innerHTML = `<div class="empty" style="color:#dc2626;">查询失败: ${e.message}</div>`;
+    document.getElementById('queryResults').innerHTML = `<div class="empty" style="color:#dc2626;">查询失败: ${esc(e.message)}</div>`;
   } finally {
     btn.disabled = false;
     btn.textContent = '执行查询';
   }
 }
-function loadSettings() { document.getElementById('settingApiUrl').value = state.apiBase; }
+function loadSettings() {
+  document.getElementById('settingApiUrl').value = state.apiBase;
+  document.getElementById('settingToken').value = state.token;
+  document.getElementById('settingEndUser').value = state.endUser;
+}
 function saveSettings() {
-  const url = document.getElementById('settingApiUrl').value.trim().replace(/\/$/, '');
-  state.apiBase = url;
-  localStorage.setItem('kb_api_base', url);
+  state.apiBase = document.getElementById('settingApiUrl').value.trim().replace(/\/$/, '');
+  state.token = document.getElementById('settingToken').value.trim();
+  state.endUser = document.getElementById('settingEndUser').value.trim();
+  localStorage.setItem('kb_api_base', state.apiBase);
+  localStorage.setItem('kb_gateway_token', state.token);
+  localStorage.setItem('kb_end_user', state.endUser);
   toast('设置已保存', 'success');
   checkHealth();
   loadOverview();
 }
 async function loadServerConfig() {
-  try {
-    const h = await api('/health');
-    const html = `<div class="config-row"><span class="key">Dify 连接状态</span><span class="val">${h.dify_connected ? '<span style="color:#16a34a">正常</span>' : '<span style="color:#dc2626">异常</span>'}</span></div><div class="config-row"><span class="key">Dify API 地址</span><span class="val">${h.dify_base_url}</span></div><div class="config-row"><span class="key">网关版本</span><span class="val">1.0.0</span></div>`;
-    document.getElementById('serverConfig').innerHTML = html;
-  } catch (e) { document.getElementById('serverConfig').innerHTML = `<div class="empty">无法获取服务配置: ${e.message}</div>`; }
+  const h = await checkHealth();
+  if (!h) { document.getElementById('serverConfig').innerHTML = '<div class="empty">无法获取服务配置</div>'; return; }
+  const connHtml = h.dify_connected
+    ? '<span style="color:#16a34a">正常</span>'
+    : `<span style="color:#dc2626">异常：${esc(h.reason || '未知')}</span>`;
+  const html = `<div class="config-row"><span class="key">Dify 连接状态</span><span class="val">${connHtml}</span></div><div class="config-row"><span class="key">Dify API 地址</span><span class="val">${esc(h.dify_base_url || '--')}</span></div><div class="config-row"><span class="key">网关版本</span><span class="val">${esc(h.version || '--')}</span></div>`;
+  document.getElementById('serverConfig').innerHTML = html;
 }
 loadSettings();
 loadOverview();
+// 后端默认开启网关鉴权，未配置凭据时所有业务接口都会 401，先给一次明确提示
+if (!state.token) {
+  toast('未配置网关 API Key，请在「设置」中填写后重试', 'error');
+}
 setInterval(checkHealth, 30000);
 </script>
 </body>

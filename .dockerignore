@@ -1,0 +1,29 @@
+# 构建上下文瘦身 + 防泄漏：docker build 会把上下文整体发给 daemon，
+# 未排除的 .env（真实密钥）、.git 历史都会被上传。
+.git
+.gitignore
+.env
+.env.*
+!.env.example
+
+# 缓存与测试资产
+tests/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.coverage
+htmlcov/
+dist/
+build/
+*.egg-info/
+.venv/
+venv/
+
+# 文档与本地编排文件不进镜像
+*.md
+dify-workflow-*.yaml
+docker-compose.yml
+.github/
+Dockerfile

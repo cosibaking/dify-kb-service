@@ -1,0 +1,76 @@
+# 网关服务的静态检查与测试配置。
+#
+# 约定：**运行时依赖仍以 requirements.txt 为唯一来源**（Docker 镜像直接安装它），
+# 本文件不重复声明依赖版本，避免两处清单漂移；开发工具版本钉在 requirements-dev.txt。
+
+[tool.ruff]
+target-version = "py311"
+line-length = 120
+
+[tool.ruff.format]
+quote-style = "double"
+
+[tool.ruff.lint]
+preview = true
+# SLF001 由测试里手写的 noqa 使用，但规则本身不启用（替身对象访问私有成员是刻意为之）
+external = ["SLF001"]
+select = [
+    "B",      # flake8-bugbear：常见逻辑陷阱（可变默认参数、循环变量捕获等）
+    "C4",     # flake8-comprehensions
+    "E",      # pycodestyle
+    "F",      # pyflakes
+    "G",      # flake8-logging-format：日志必须用 %s 惰性格式化，禁止 f-string
+    "I",      # isort
+    "N",      # pep8-naming
+    "PT",     # flake8-pytest-style
+    "RUF100", # 失效的 noqa 必须清理，否则豁免会悄悄累积
+    "S110",   # try-except-pass：静默吞异常是权限/鉴权代码的主要风险来源
+    "SIM",    # flake8-simplify
+    "T201",   # 禁止 print：服务日志一律走 logging
+    "UP",     # pyupgrade
+    "W",
+]
+ignore = [
+    "E402",    # 测试夹具需要在设置环境变量之后再导入 app
+    "B905",    # zip 显式 strict 由 Python 版本决定，收益不足
+    "B008",    # FastAPI 依赖注入要求 Depends(...) 出现在参数默认值上
+    "SIM108",  # 三元表达式可读性视场景而定，不做强制
+    "N818",    # 领域异常沿用 Upstream*Failed / *Missing 语义命名，重命名跨面过宽
+    "UP006",   # 与上游 Dify 后端一致：保留 typing.Dict/List 写法，不强制 PEP 585
+    "UP035",   # 同上（typing 泛型的"废弃导入"提示）
+    "UP045",   # 同上：保留 Optional[X]，不强制改为 X | None
+    "PT011",   # 上游客户端替身抛的是具体领域异常，宽泛 match 校验价值有限
+    "W191",    # 制表符缩进由 formatter 保证，不需要独立规则
+]
+
+[tool.ruff.lint.per-file-ignores]
+# 测试脚本里允许 print（调试输出），生产代码一律走 logging
+"tests/*" = ["T201"]
+# scripts/kb.py 是给运维敲的 CLI，输出直接走 stdout，不属于服务日志
+"scripts/*" = ["T201"]
+
+[tool.mypy]
+python_version = "3.11"
+# scripts/kb.py 是运维入口，和 app/ 一样纳入类型检查，避免"文档里给了命令、脚本却跑不起来"
+files = ["app", "tests", "scripts"]
+ignore_missing_imports = true
+check_untyped_defs = true
+no_implicit_optional = true
+warn_redundant_casts = true
+warn_unused_ignores = true
+warn_return_any = false
+disallow_untyped_defs = false
+
+[[tool.mypy.overrides]]
+# tests/ 没有 __init__.py，pytest 以 top-level 模块导入，mypy 同样把夹具解析成 `conftest`
+# （不是 `tests.conftest`），因此这里要显式点名；mypy 的模式只允许整段通配（tests.*），
+# 不接受 test_* 这种半段通配。夹具给 TestClient 动态挂了 fake / compensator 等替身属性，
+# 这类 attr-defined 报错是测试设计而非缺陷，只对该文件豁免。
+module = ["tests.*", "conftest"]
+disable_error_code = ["arg-type", "attr-defined", "assignment"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-ra --strict-markers"
+# 单个用例卡死（例如后台 worker 未被唤醒）时快速失败，而不是挂住整个 CI
+timeout = 60

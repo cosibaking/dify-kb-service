@@ -1,6 +1,8 @@
-fastapi==0.115.0
-uvicorn[standard]==0.30.6
-httpx==0.27.2
-pydantic==2.9.2
-python-multipart==0.0.9
-aiofiles==24.1.0
+# 运行时依赖：与本地/CI 实测版本对齐，避免镜像与开发环境漂移
+fastapi==0.123.5
+uvicorn[standard]==0.38.0
+httpx==0.28.1
+pydantic==2.10.6
+python-multipart==0.0.20
+# JWT 验签（AUTH_MODE=jwt 时必需）
+PyJWT==2.13.0

@@ -1,0 +1,7 @@
+# 开发/CI 依赖；运行时依赖以 requirements.txt 为唯一来源
+-r requirements.txt
+
+mypy==1.19.1
+pytest==8.4.2
+pytest-timeout==2.4.0
+ruff==0.14.7

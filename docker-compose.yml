@@ -1,18 +1,57 @@
-version: "3.8"
+# 网关单机部署示例。
+#
+# - 变量在此按"容器视角"补全，取值来自同目录 .env 或 shell 环境（compose 会做 ${VAR} 展开）；
+# - 未在 .env 中声明的敏感项一律展开为空串，让 app/config.py 的 fail-fast 校验立刻报错，
+#   而不是带着隐式默认值静默上线（AUTH_ENABLED=true + GATEWAY_API_KEYS 为空 = 拒绝启动）。
+# - 未列出的可选项（超时、连接池、补偿队列等）保持镜像内默认值，全量清单见 .env.example。
 
 services:
   dify-kb-gateway:
     build: .
+    image: dify-kb-service:latest
     container_name: dify-kb-gateway
     ports:
       - "8000:8000"
     environment:
+      # ===== Dify 上游 =====
       - DIFY_BASE_URL=${DIFY_BASE_URL:-http://host.docker.internal/v1}
-      - DIFY_DATASET_API_KEY=${DIFY_DATASET_API_KEY}
-      - DIFY_APP_API_KEY=${DIFY_APP_API_KEY}
-      - DEFAULT_DATASET_ID=${DEFAULT_DATASET_ID}
-      - DEFAULT_WORKFLOW_APP_ID=${DEFAULT_WORKFLOW_APP_ID}
+      - DIFY_DATASET_API_KEY=${DIFY_DATASET_API_KEY:-}
+      - DIFY_APP_API_KEY=${DIFY_APP_API_KEY:-}
+      - DEFAULT_DATASET_ID=${DEFAULT_DATASET_ID:-}
+      - DEFAULT_WORKFLOW_APP_ID=${DEFAULT_WORKFLOW_APP_ID:-}
+      # ===== 服务监听与日志 =====
       - LOG_LEVEL=${LOG_LEVEL:-info}
+      # 容器里统一输出单行 JSON，便于日志平台按 request_id / route / status 检索聚合
+      - LOG_FORMAT=${LOG_FORMAT:-json}
+      # ===== 网关鉴权（P0：默认开启，无凭据即拒绝启动）=====
+      - AUTH_ENABLED=${AUTH_ENABLED:-true}
+      - AUTH_MODE=${AUTH_MODE:-api_key}
+      # 逗号分隔，支持轮换期新旧并存；生成：python -c "import secrets;print(secrets.token_urlsafe(32))"
+      - GATEWAY_API_KEYS=${GATEWAY_API_KEYS:-}
+      - JWT_SECRET=${JWT_SECRET:-}
+      - JWT_PUBLIC_KEY=${JWT_PUBLIC_KEY:-}
+      - JWT_ALGORITHMS=${JWT_ALGORITHMS:-HS256}
+      - JWT_ISSUER=${JWT_ISSUER:-}
+      - JWT_AUDIENCE=${JWT_AUDIENCE:-}
+      # 兼容期：请求体自报权限只可收窄、不可放大
+      - TRUST_CLIENT_PERMISSIONS=${TRUST_CLIENT_PERMISSIONS:-false}
+      # 可信代理透传的终端用户身份头名
+      - HEADER_END_USER_ID=${HEADER_END_USER_ID:-X-End-User-Id}
+      - HEADER_END_USER_LEVEL=${HEADER_END_USER_LEVEL:-X-End-User-Level}
+      - HEADER_END_USER_SCOPES=${HEADER_END_USER_SCOPES:-X-End-User-Scopes}
+      # 知识库白名单：非空时 dataset_id 必须是其成员（防横向越权）
+      - ALLOWED_DATASET_IDS=${ALLOWED_DATASET_IDS:-}
+      # ===== 对外暴露面 =====
+      - CORS_ALLOW_ORIGINS=${CORS_ALLOW_ORIGINS:-}
+      - API_DOCS_ENABLED=${API_DOCS_ENABLED:-false}
+      - ADMIN_UI_ENABLED=${ADMIN_UI_ENABLED:-false}
+      # ===== 上传与限流治理 =====
+      - MAX_UPLOAD_BYTES=${MAX_UPLOAD_BYTES:-15728640}
+      - MAX_TEXT_UPLOAD_BYTES=${MAX_TEXT_UPLOAD_BYTES:-2097152}
+      - ALLOWED_UPLOAD_EXTENSIONS=${ALLOWED_UPLOAD_EXTENSIONS:-.txt,.md,.markdown,.pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.csv,.html,.htm}
+      - RATE_LIMIT_ENABLED=${RATE_LIMIT_ENABLED:-true}
+      - RATE_LIMIT_PER_MINUTE=${RATE_LIMIT_PER_MINUTE:-120}
+      - RATE_LIMIT_WRITE_PER_MINUTE=${RATE_LIMIT_WRITE_PER_MINUTE:-30}
       # ===== 文档权限（详见 PERMISSION-DESIGN.md）=====
       - PERMISSION_ENABLED=${PERMISSION_ENABLED:-false}
       - PERMISSION_FIELD_LEVEL=${PERMISSION_FIELD_LEVEL:-perm_level}
@@ -21,6 +60,20 @@ services:
       - PERMISSION_UNTAGGED_POLICY=${PERMISSION_UNTAGGED_POLICY:-deny}
       - PERMISSION_DEFAULT_LEVEL=${PERMISSION_DEFAULT_LEVEL:-1}
       - PERMISSION_OVERFETCH_FACTOR=${PERMISSION_OVERFETCH_FACTOR:-4}
+      - PERMISSION_OVERFETCH_MAX=${PERMISSION_OVERFETCH_MAX:-100}
+      # ===== 探针与打标补偿（详见 API.md / .env.example）=====
+      - HEALTH_PROBE_TTL_SECONDS=${HEALTH_PROBE_TTL_SECONDS:-5}
+      - METADATA_RETRY_BUDGET_SECONDS=${METADATA_RETRY_BUDGET_SECONDS:-2}
+      - TAGGING_QUEUE_SIZE=${TAGGING_QUEUE_SIZE:-1000}
+      - TAGGING_MAX_ATTEMPTS=${TAGGING_MAX_ATTEMPTS:-5}
+      - TAGGING_BREAKER_FAILURE_THRESHOLD=${TAGGING_BREAKER_FAILURE_THRESHOLD:-3}
+      - TAGGING_BREAKER_COOLDOWN_SECONDS=${TAGGING_BREAKER_COOLDOWN_SECONDS:-30}
+    # 镜像已内置 HEALTHCHECK（打 /health）；编排层据 status=unhealthy 重启容器
     restart: unless-stopped
+    # 只保留必要能力：非 root 运行 + 禁止提权 + 丢弃全部 Linux capabilities
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
     extra_hosts:
       - "host.docker.internal:host-gateway"
